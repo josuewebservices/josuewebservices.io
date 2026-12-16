@@ -65,6 +65,16 @@
         </div>
         <h1 class="text-2xl font-extrabold text-slate-900">Market Graciela</h1>
         <p id="loading-status" class="text-sm text-slate-500 mt-2">Conectando con tu base de datos...</p>
+        <div id="loading-stuck-actions" class="hidden mt-6 flex flex-col sm:flex-row gap-2.5 w-full max-w-xs">
+            <button type="button" onclick="app.retryConnection()"
+                class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">
+                <i class="fa-solid fa-rotate-right mr-1"></i> Reintentar
+            </button>
+            <button type="button" onclick="app.cancelSetupSignOut()"
+                class="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">
+                Cambiar cuenta
+            </button>
+        </div>
     </div>
 
     <!-- Pantalla 1: Inicio de Sesión con Google -->
@@ -336,8 +346,6 @@
         import {
             initializeFirestore,
             getFirestore,
-            persistentLocalCache,
-            persistentSingleTabManager,
             collection,
             doc,
             getDoc,
@@ -454,6 +462,7 @@
             productPhotoDraft: '',
             waMessages: {},
             cacheMode: 'memory',
+            loadingWatchdog: null,
             historyCutoffMs: Date.now() - (60 * 86400000),
             allHistoryLoaded: false,
             isLoadingHistory: false,
@@ -493,44 +502,90 @@
         // =========================================================================
         // 4. INICIALIZACIÓN Y MANEJO DE BASE DE DATOS FIRESTORE
         // =========================================================================
+        function setLoadingStatus(text) {
+            const el = document.getElementById('loading-status');
+            if (el) el.textContent = text;
+        }
+
+        function startLoadingWatchdog() {
+            clearTimeout(state.loadingWatchdog);
+            const actions = document.getElementById('loading-stuck-actions');
+            if (actions) actions.classList.add('hidden');
+            state.loadingWatchdog = setTimeout(() => {
+                const screen = document.getElementById('loading-screen');
+                if (screen && !screen.classList.contains('hidden') && actions) {
+                    actions.classList.remove('hidden');
+                }
+            }, 6000);
+        }
+
+        function hideLoadingScreen() {
+            clearTimeout(state.loadingWatchdog);
+            const screen = document.getElementById('loading-screen');
+            if (screen) screen.classList.add('hidden');
+            const actions = document.getElementById('loading-stuck-actions');
+            if (actions) actions.classList.add('hidden');
+        }
+
+        function withTimeout(promise, ms, label) {
+            return Promise.race([
+                promise,
+                new Promise((_, reject) => setTimeout(() => {
+                    const err = new Error(`Tiempo agotado (${Math.round(ms / 1000)}s) en: ${label}`);
+                    err.code = 'timeout';
+                    reject(err);
+                }, ms))
+            ]);
+        }
+
+        async function retryConnection() {
+            if (!state.firebaseUser) {
+                hideLoadingScreen();
+                document.getElementById('auth-screen').classList.remove('hidden');
+                return;
+            }
+            document.getElementById('loading-screen').classList.remove('hidden');
+            setLoadingStatus('Reintentando conexión...');
+            startLoadingWatchdog();
+            try {
+                await verifyUserAndDatabase(state.firebaseUser);
+            } finally {
+                hideLoadingScreen();
+            }
+        }
+
         function initApp() {
             initPWAInstall();
             setupOfflineListeners();
+            startLoadingWatchdog();
             try {
                 const fbApp = initializeApp(FIREBASE_CONFIG);
                 state.auth = getAuth(fbApp);
 
-                // Caché local persistente de una sola pestaña (ahorra megas de fotos y lecturas al recargar)
+                // Usamos modo memoria estable (evita bloqueos de IndexedDB en Brave/Chrome/PWA)
                 try {
                     state.db = initializeFirestore(fbApp, {
-                        localCache: persistentLocalCache({
-                            tabManager: persistentSingleTabManager({ forceOwnership: true })
-                        }),
                         experimentalAutoDetectLongPolling: true
                     });
-                    state.cacheMode = 'local';
                 } catch (_) {
-                    try {
-                        state.db = initializeFirestore(fbApp, {
-                            experimentalAutoDetectLongPolling: true
-                        });
-                    } catch (__) {
-                        state.db = getFirestore(fbApp);
-                    }
-                    state.cacheMode = 'memory';
+                    state.db = getFirestore(fbApp);
                 }
+                state.cacheMode = 'memory';
 
                 onAuthStateChanged(state.auth, async (fbUser) => {
                     state.firebaseUser = fbUser;
                     if (fbUser) {
-                        const statusEl = document.getElementById('loading-status');
-                        if (statusEl) statusEl.textContent = 'Verificando cuenta y permisos...';
-                        await verifyUserAndDatabase(fbUser);
-                        document.getElementById('loading-screen').classList.add('hidden');
+                        setLoadingStatus('Verificando cuenta y permisos...');
+                        startLoadingWatchdog();
+                        try {
+                            await verifyUserAndDatabase(fbUser);
+                        } finally {
+                            hideLoadingScreen();
+                        }
                     } else {
                         clearSubscriptions();
                         state.currentUser = null;
-                        document.getElementById('loading-screen').classList.add('hidden');
+                        hideLoadingScreen();
                         document.getElementById('setup-db-screen').classList.add('hidden');
                         document.getElementById('app-shell').classList.add('hidden');
                         document.getElementById('auth-screen').classList.remove('hidden');
@@ -538,9 +593,8 @@
                 });
             } catch (err) {
                 console.error('Error iniciando Firebase:', err);
-                const statusEl = document.getElementById('loading-status');
-                if (statusEl) statusEl.textContent = 'Error al conectar con Firebase. Recarga la página.';
-                document.getElementById('loading-screen').classList.add('hidden');
+                setLoadingStatus('Error al conectar con Firebase. Recarga la página.');
+                hideLoadingScreen();
                 showAuthError(`Error al inicializar Firebase: ${escapeHtml(err.message || err.code || '')}`);
             }
         }
@@ -774,32 +828,36 @@
             const errBox = document.getElementById('real-auth-error');
             if (errBox) errBox.classList.add('hidden');
 
-            let step = '1. Actualizando token de Google';
+            let step = '1. Leyendo sesión de Google';
             let email = (fbUser.email || '').trim().toLowerCase();
             let tokenEmail = '';
             let rawToken = '';
 
             try {
-                // Fuerza un token recién emitido y espera brevemente a que Firestore lo reciba
-                const tokenResult = await fbUser.getIdTokenResult(true);
+                setLoadingStatus('Verificando cuenta de Google...');
+                let tokenResult = await withTimeout(fbUser.getIdTokenResult(false), 8000, step);
+                if (!tokenResult?.claims?.email) {
+                    tokenResult = await withTimeout(fbUser.getIdTokenResult(true), 8000, '1b. Actualizando token de Google');
+                }
                 rawToken = tokenResult?.token || '';
                 tokenEmail = (tokenResult?.claims?.email || '').trim().toLowerCase();
                 email = tokenEmail || email;
 
                 if (!email) {
+                    hideLoadingScreen();
                     showAuthError('Tu cuenta de Google no devolvió un correo electrónico válido en el token de sesión.');
                     await signOut(state.auth);
                     return;
                 }
 
-                await new Promise(r => setTimeout(r, 300));
-
                 step = '2. Leyendo configuración (tb_settings/main)';
+                setLoadingStatus('Conectando con Market Graciela...');
                 const settingsRef = doc(state.db, 'tb_settings', 'main');
-                const settingsSnap = await getDoc(settingsRef);
+                const settingsSnap = await withTimeout(getDoc(settingsRef), 10000, step);
 
                 // CASO 1: La base de datos aún NO existe -> Abrir Asistente de Creación
                 if (!settingsSnap.exists()) {
+                    hideLoadingScreen();
                     document.getElementById('auth-screen').classList.add('hidden');
                     document.getElementById('setup-owner-email').textContent = email;
                     document.getElementById('setup-owner-name').value = fbUser.displayName || 'Graciela (Dueña)';
@@ -813,9 +871,10 @@
                 state.settings = { ...state.settings, ...settingsData };
 
                 const isOwner = (settingsData.ownerEmail || '').trim().toLowerCase() === email;
-                step = `3. Verificando usuario (tb_users/${email})`;
+                step = `3. Verificando permisos (tb_users/${email})`;
+                setLoadingStatus('Cargando tus permisos...');
                 const userDocRef = doc(state.db, 'tb_users', email);
-                const userSnap = await getDoc(userDocRef);
+                const userSnap = await withTimeout(getDoc(userDocRef), 10000, step);
 
                 let activeProfile = null;
 
@@ -838,12 +897,14 @@
                     }
                 } else {
                     if (!userSnap.exists()) {
+                        hideLoadingScreen();
                         showAuthError(`La cuenta <b>${escapeHtml(email)}</b> no tiene acceso a esta tienda. Pide a la dueña que agregue este correo en la pestaña <b>Ayudantes</b>.`);
                         await signOut(state.auth);
                         return;
                     }
                     const staffData = { id: userSnap.id, ...userSnap.data() };
                     if (!staffData.active) {
+                        hideLoadingScreen();
                         showAuthError(`La cuenta <b>${escapeHtml(email)}</b> fue desactivada temporalmente por la dueña.`);
                         await signOut(state.auth);
                         return;
@@ -851,6 +912,7 @@
                     activeProfile = staffData;
                 }
 
+                hideLoadingScreen();
                 document.getElementById('auth-screen').classList.add('hidden');
                 document.getElementById('setup-db-screen').classList.add('hidden');
                 state.currentUser = activeProfile;
@@ -858,13 +920,18 @@
                 setCurrentStoreUser(activeProfile, true);
             } catch (err) {
                 console.error('Error al verificar BD:', step, err);
+                hideLoadingScreen();
+                if (err.code === 'timeout') {
+                    showAuthError(`<b>La conexión con Firebase tardó demasiado.</b> Revisa tu internet (o apaga Brave Shields si estás en Brave) y vuelve a tocar <b>Entrar con Google</b>.<div class="mt-2 pt-2 border-t border-red-200/80 text-[11px] font-mono break-all">${escapeHtml(err.message)}</div>`);
+                    return;
+                }
                 let restDiag = '';
                 if (rawToken) {
                     try {
-                        const r = await fetch(
+                        const r = await withTimeout(fetch(
                             `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/tb_settings/main`,
                             { headers: { Authorization: `Bearer ${rawToken}` } }
-                        );
+                        ), 6000, 'REST');
                         const txt = await r.text();
                         restDiag = `<br>REST (${r.status}): ${escapeHtml(txt.slice(0, 220))}`;
                     } catch (re) {
@@ -3715,8 +3782,8 @@
                             <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200/70 flex items-center gap-2.5">
                                 <i class="fa-solid fa-bolt text-emerald-600 text-base shrink-0"></i>
                                 <div class="min-w-0">
-                                    <p class="font-extrabold text-emerald-900">Caché Local de Fotos</p>
-                                    <p class="text-[11px] text-emerald-800 truncate">${state.cacheMode === 'local' ? 'Activa en este dispositivo' : 'Modo memoria'} • ${photosCount} fotos (${photosSizeLabel})</p>
+                                    <p class="font-extrabold text-emerald-900">Fotos Ultra-Livianas</p>
+                                    <p class="text-[11px] text-emerald-800 truncate">${photosCount} fotos comprimidas (${photosSizeLabel})</p>
                                 </div>
                             </div>
                             <div class="p-3 rounded-2xl bg-blue-50/70 border border-blue-200/70 flex items-center gap-2.5">
@@ -4148,7 +4215,7 @@
         document.getElementById('modal-backdrop').addEventListener('click', (e) => { if (e.target.id === 'modal-backdrop') closeModal(); });
 
         window.app = {
-            navigate, openAccountAction, signInWithRealGoogle, runInitialDatabaseCreation, cancelSetupSignOut,
+            navigate, openAccountAction, signInWithRealGoogle, runInitialDatabaseCreation, cancelSetupSignOut, retryConnection,
             setPosSearch: (v) => { state.posSearch = v; updatePosGrid(); },
             clearPosSearch: () => { state.posSearch = ''; const el = document.getElementById('pos-search-input'); if (el) el.value = ''; updatePosGrid(); },
             setPosCategory: (c) => { state.posCategory = c; renderCurrentView(); },
