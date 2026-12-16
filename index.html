@@ -4,13 +4,16 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="theme-color" content="#059669">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Market Graciela">
     <title>Market Graciela — Punto de Venta y Administración</title>
-    <!-- Icono SVG embebido para celular y navegador -->
+    <!-- Manifest PWA para instalar a pantalla completa (se enriquece con íconos PNG al cargar) -->
+    <link id="pwa-manifest-link" rel="manifest" href="data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22Market%20Graciela%22%2C%22short_name%22%3A%22Market%20Graciela%22%2C%22start_url%22%3A%22.%2F%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23f8fafc%22%2C%22theme_color%22%3A%22%23059669%22%7D">
+    <!-- Icono embebido para celular y navegador -->
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23059669'/%3E%3Ctext x='50' y='67' font-size='52' text-anchor='middle' fill='white'%3E🏪%3C/text%3E%3C/svg%3E">
-    <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23059669'/%3E%3Ctext x='50' y='67' font-size='52' text-anchor='middle' fill='white'%3E🏪%3C/text%3E%3C/svg%3E">
+    <link id="apple-touch-icon-link" rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23059669'/%3E%3Ctext x='50' y='67' font-size='52' text-anchor='middle' fill='white'%3E🏪%3C/text%3E%3C/svg%3E">
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Google Fonts: Inter -->
@@ -195,6 +198,15 @@
 
             <nav id="desktop-nav" class="flex-1 p-3 space-y-1.5 overflow-y-auto"></nav>
 
+            <!-- Botón Instalar App (se oculta si ya está instalada a pantalla completa) -->
+            <div id="btn-install-pwa-desktop-wrap" class="px-3 pb-2">
+                <button type="button" onclick="app.triggerInstallApp()"
+                    class="w-full py-2.5 px-3.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 text-emerald-800 text-xs font-extrabold flex items-center justify-center gap-2 transition">
+                    <i class="fa-solid fa-mobile-screen-button text-emerald-600"></i>
+                    <span>Instalar como App</span>
+                </button>
+            </div>
+
             <!-- Perfil Google Activo -->
             <div class="p-3 border-t border-slate-100">
                 <button onclick="app.openAccountAction()" class="w-full p-2.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 flex items-center gap-3 text-left transition">
@@ -227,10 +239,18 @@
                         </div>
                     </div>
                 </div>
-                <button onclick="app.openAccountAction()" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 active:bg-slate-200 text-slate-700 text-xs font-bold shrink-0">
-                    <i class="fa-brands fa-google text-emerald-600"></i>
-                    <span>Salir</span>
-                </button>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button id="btn-install-pwa-mobile" type="button" onclick="app.triggerInstallApp()"
+                        class="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-emerald-50 active:bg-emerald-100 border border-emerald-200/80 text-emerald-700 text-xs font-extrabold shrink-0"
+                        title="Instalar en la pantalla de inicio">
+                        <i class="fa-solid fa-download"></i>
+                        <span>App</span>
+                    </button>
+                    <button onclick="app.openAccountAction()" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 active:bg-slate-200 text-slate-700 text-xs font-bold shrink-0">
+                        <i class="fa-brands fa-google text-emerald-600"></i>
+                        <span>Salir</span>
+                    </button>
+                </div>
             </header>
 
             <!-- Banner Sin Internet (Modo Offline) -->
@@ -316,13 +336,18 @@
         import {
             initializeFirestore,
             getFirestore,
+            persistentLocalCache,
+            persistentSingleTabManager,
             collection,
             doc,
             getDoc,
+            getDocs,
             setDoc,
             deleteDoc,
             onSnapshot,
-            writeBatch
+            writeBatch,
+            query,
+            where
         } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
         // =========================================================================
@@ -426,7 +451,20 @@
             isSavingSale: false,
             returnToCheckout: false,
             editingSaleDraft: null,
+            productPhotoDraft: '',
             waMessages: {},
+            cacheMode: 'memory',
+            historyCutoffMs: Date.now() - (60 * 86400000),
+            allHistoryLoaded: false,
+            isLoadingHistory: false,
+            recentSales: [],
+            olderSales: [],
+            recentExpenses: [],
+            olderExpenses: [],
+            backupsLoaded: false,
+            isLoadingBackups: false,
+            deferredInstallPrompt: null,
+            isStandalone: false,
             settings: {
                 id: 'main',
                 storeName: 'Market Graciela',
@@ -456,40 +494,250 @@
         // 4. INICIALIZACIÓN Y MANEJO DE BASE DE DATOS FIRESTORE
         // =========================================================================
         function initApp() {
+            initPWAInstall();
             setupOfflineListeners();
             try {
                 const fbApp = initializeApp(FIREBASE_CONFIG);
                 state.auth = getAuth(fbApp);
 
-                // Conexión Firestore estable y compatible con Brave, Chrome y redes móviles
+                // Caché local persistente de una sola pestaña (ahorra megas de fotos y lecturas al recargar)
                 try {
                     state.db = initializeFirestore(fbApp, {
+                        localCache: persistentLocalCache({
+                            tabManager: persistentSingleTabManager({ forceOwnership: true })
+                        }),
                         experimentalAutoDetectLongPolling: true
                     });
+                    state.cacheMode = 'local';
                 } catch (_) {
-                    state.db = getFirestore(fbApp);
+                    try {
+                        state.db = initializeFirestore(fbApp, {
+                            experimentalAutoDetectLongPolling: true
+                        });
+                    } catch (__) {
+                        state.db = getFirestore(fbApp);
+                    }
+                    state.cacheMode = 'memory';
                 }
 
                 onAuthStateChanged(state.auth, async (fbUser) => {
-                    document.getElementById('loading-screen').classList.add('hidden');
-                    document.getElementById('app-shell').classList.remove('hidden');
-
-                    if (!fbUser) {
-                        clearSubscriptions();
-                        state.firebaseUser = null;
-                        state.currentUser = null;
-                        document.getElementById('setup-db-screen').classList.add('hidden');
-                        document.getElementById('auth-screen').classList.remove('hidden');
-                        return;
-                    }
-
                     state.firebaseUser = fbUser;
-                    await verifyUserAndDatabase(fbUser);
+                    if (fbUser) {
+                        const statusEl = document.getElementById('loading-status');
+                        if (statusEl) statusEl.textContent = 'Verificando cuenta y permisos...';
+                        await verifyUserAndDatabase(fbUser);
+                        document.getElementById('loading-screen').classList.add('hidden');
+                    } else {
+                        clearSubscriptions();
+                        state.currentUser = null;
+                        document.getElementById('loading-screen').classList.add('hidden');
+                        document.getElementById('setup-db-screen').classList.add('hidden');
+                        document.getElementById('app-shell').classList.add('hidden');
+                        document.getElementById('auth-screen').classList.remove('hidden');
+                    }
                 });
             } catch (err) {
                 console.error('Error iniciando Firebase:', err);
-                document.getElementById('loading-status').textContent = 'Error al conectar con Firebase. Recarga la página.';
+                const statusEl = document.getElementById('loading-status');
+                if (statusEl) statusEl.textContent = 'Error al conectar con Firebase. Recarga la página.';
+                document.getElementById('loading-screen').classList.add('hidden');
+                showAuthError(`Error al inicializar Firebase: ${escapeHtml(err.message || err.code || '')}`);
             }
+        }
+
+        // Genera un ícono PNG nítido (192x192 o 512x512) para Android e iPhone sin archivos externos
+        function generatePwaIconPng(size) {
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return '';
+
+            // Fondo redondeado con degradado esmeralda-turquesa
+            const radius = size * 0.22;
+            const grad = ctx.createLinearGradient(0, 0, size, size);
+            grad.addColorStop(0, '#059669');
+            grad.addColorStop(1, '#0d9488');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.moveTo(radius, 0);
+            ctx.lineTo(size - radius, 0);
+            ctx.quadraticCurveTo(size, 0, size, radius);
+            ctx.lineTo(size, size - radius);
+            ctx.quadraticCurveTo(size, size, size - radius, size);
+            ctx.lineTo(radius, size);
+            ctx.quadraticCurveTo(0, size, 0, size - radius);
+            ctx.lineTo(0, radius);
+            ctx.quadraticCurveTo(0, 0, radius, 0);
+            ctx.closePath();
+            ctx.fill();
+
+            // Dibujo limpio de fachada de tienda (toldo + mostrador + puerta)
+            const u = size / 100;
+            ctx.fillStyle = '#ffffff';
+            // Toldo superior
+            ctx.beginPath();
+            ctx.moveTo(22 * u, 28 * u);
+            ctx.lineTo(78 * u, 28 * u);
+            ctx.lineTo(84 * u, 44 * u);
+            ctx.lineTo(16 * u, 44 * u);
+            ctx.closePath();
+            ctx.fill();
+            // Ondas del toldo
+            for (let i = 0; i < 4; i++) {
+                ctx.beginPath();
+                ctx.arc((24.5 + i * 17) * u, 44 * u, 8.5 * u, 0, Math.PI);
+                ctx.fill();
+            }
+            // Cuerpo de la tienda
+            ctx.fillRect(23 * u, 54 * u, 54 * u, 24 * u);
+            // Puerta central en tono esmeralda
+            ctx.fillStyle = '#059669';
+            ctx.fillRect(42 * u, 60 * u, 16 * u, 18 * u);
+            // Ventana izquierda
+            ctx.fillRect(28 * u, 60 * u, 10 * u, 10 * u);
+            // Ventana derecha
+            ctx.fillRect(62 * u, 60 * u, 10 * u, 10 * u);
+
+            return canvas.toDataURL('image/png');
+        }
+
+        // Configura Manifest PWA dinámico, ícono PNG para iOS/Android y captura de instalación nativa
+        function initPWAInstall() {
+            state.isStandalone = Boolean(
+                window.matchMedia('(display-mode: standalone)').matches ||
+                window.navigator.standalone === true
+            );
+
+            try {
+                const icon192 = generatePwaIconPng(192);
+                const icon512 = generatePwaIconPng(512);
+
+                if (icon192) {
+                    const appleLink = document.getElementById('apple-touch-icon-link');
+                    if (appleLink) appleLink.href = icon192;
+                }
+
+                const startUrl = window.location.protocol.startsWith('http')
+                    ? (window.location.origin + window.location.pathname)
+                    : './';
+
+                const manifestObj = {
+                    name: 'Market Graciela',
+                    short_name: 'Market Graciela',
+                    description: 'Punto de Venta, Inventario y Fiados para Market Graciela',
+                    start_url: startUrl,
+                    scope: window.location.protocol.startsWith('http') ? (window.location.origin + '/') : './',
+                    display: 'standalone',
+                    orientation: 'portrait-primary',
+                    background_color: '#f8fafc',
+                    theme_color: '#059669',
+                    icons: [
+                        ...(icon192 ? [{ src: icon192, sizes: '192x192', type: 'image/png', purpose: 'any maskable' }] : []),
+                        ...(icon512 ? [{ src: icon512, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }] : [])
+                    ]
+                };
+
+                const blob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
+                const manifestUrl = URL.createObjectURL(blob);
+                const manifestLink = document.getElementById('pwa-manifest-link');
+                if (manifestLink) manifestLink.href = manifestUrl;
+            } catch (err) {
+                console.warn('PWA manifest fallback:', err);
+            }
+
+            updateInstallButtonsUI();
+
+            window.addEventListener('beforeinstallprompt', (e) => {
+                e.preventDefault();
+                state.deferredInstallPrompt = e;
+                updateInstallButtonsUI();
+            });
+
+            window.addEventListener('appinstalled', () => {
+                state.deferredInstallPrompt = null;
+                state.isStandalone = true;
+                updateInstallButtonsUI();
+                showToast('¡Market Graciela instalada en tu celular!', 'success');
+            });
+        }
+
+        function updateInstallButtonsUI() {
+            const hide = state.isStandalone;
+            const dWrap = document.getElementById('btn-install-pwa-desktop-wrap');
+            const mBtn = document.getElementById('btn-install-pwa-mobile');
+            if (dWrap) dWrap.classList.toggle('hidden', hide);
+            if (mBtn) mBtn.classList.toggle('hidden', hide);
+        }
+
+        async function triggerInstallApp() {
+            if (state.isStandalone) {
+                return showToast('¡Ya estás usando la app instalada!', 'success');
+            }
+
+            if (state.deferredInstallPrompt) {
+                try {
+                    state.deferredInstallPrompt.prompt();
+                    const choice = await state.deferredInstallPrompt.userChoice;
+                    if (choice && choice.outcome === 'accepted') {
+                        showToast('Instalando Market Graciela...', 'success');
+                    }
+                    state.deferredInstallPrompt = null;
+                    return;
+                } catch (_) {}
+            }
+
+            const ua = navigator.userAgent || '';
+            const isIOS = /iPhone|iPad|iPod/i.test(ua);
+
+            const iosCard = `
+                <div class="p-4 rounded-2xl ${isIOS ? 'bg-emerald-50 border-2 border-emerald-400' : 'bg-slate-50 border border-slate-200'} space-y-2">
+                    <p class="text-xs font-extrabold text-slate-900 flex items-center gap-2">
+                        <i class="fa-brands fa-apple text-base"></i> En iPhone / iPad (Safari)
+                    </p>
+                    <ol class="text-xs text-slate-700 space-y-1.5 list-decimal list-inside">
+                        <li>Toca el botón <b>Compartir</b> (<i class="fa-solid fa-arrow-up-from-bracket text-blue-600"></i>) abajo en Safari.</li>
+                        <li>Desliza y toca <b>"Agregar a inicio"</b>.</li>
+                        <li>Toca <b>Agregar</b> arriba a la derecha. ¡Listo!</li>
+                    </ol>
+                </div>
+            `;
+
+            const androidCard = `
+                <div class="p-4 rounded-2xl ${!isIOS ? 'bg-emerald-50 border-2 border-emerald-400' : 'bg-slate-50 border border-slate-200'} space-y-2">
+                    <p class="text-xs font-extrabold text-slate-900 flex items-center gap-2">
+                        <i class="fa-brands fa-android text-emerald-600 text-base"></i> En Android (Chrome / Brave)
+                    </p>
+                    <ol class="text-xs text-slate-700 space-y-1.5 list-decimal list-inside">
+                        <li>Toca los <b>3 puntos (⋮)</b> arriba a la derecha del navegador.</li>
+                        <li>Elige <b>"Agregar a la pantalla principal"</b> o <b>"Instalar app"</b>.</li>
+                        <li>Toca <b>Instalar</b> (o <b>Agregar</b>). Se abrirá a <b>pantalla completa</b> sin barra de navegador.</li>
+                    </ol>
+                </div>
+            `;
+
+            openModal(`
+                <div class="p-6 space-y-4">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <div class="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg">
+                                <i class="fa-solid fa-mobile-screen-button"></i>
+                            </div>
+                            <div>
+                                <h3 class="text-base font-extrabold text-slate-900">Instalar Market Graciela</h3>
+                                <p class="text-[11px] text-slate-500">Úsala a pantalla completa como app real</p>
+                            </div>
+                        </div>
+                        <button type="button" onclick="app.closeModal()" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button>
+                    </div>
+
+                    ${isIOS ? iosCard + androidCard : androidCard + iosCard}
+
+                    <button type="button" onclick="app.closeModal()" class="w-full py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+                        Entendido
+                    </button>
+                </div>
+            `);
         }
 
         function setupOfflineListeners() {
@@ -770,11 +1018,94 @@
         function clearSubscriptions() {
             state.unsubscribers.forEach(u => { try { u(); } catch (_) {} });
             state.unsubscribers = [];
+            state.allHistoryLoaded = false;
+            state.isLoadingHistory = false;
+            state.recentSales = [];
+            state.olderSales = [];
+            state.recentExpenses = [];
+            state.olderExpenses = [];
+            state.backupsLoaded = false;
+            state.isLoadingBackups = false;
+            state.backups = [];
         }
 
-        // Suscripción segura en tiempo real respetando estrictamente el rol
+        // Combina registros recientes (60 días en vivo) con el historial antiguo si fue cargado bajo demanda
+        function rebuildMergedRecords() {
+            const mergeByDate = (recent, older) => {
+                const map = new Map();
+                older.forEach(item => map.set(item.id, item));
+                recent.forEach(item => map.set(item.id, item));
+                return Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            };
+            state.sales = mergeByDate(state.recentSales, state.olderSales);
+            state.expenses = mergeByDate(state.recentExpenses, state.olderExpenses);
+        }
+
+        // Carga ventas y gastos anteriores a 60 días solo cuando la dueña lo pide (o al exportar/respaldar)
+        async function loadAllHistoryOnDemand(silent = false) {
+            if (state.allHistoryLoaded || state.isLoadingHistory || !state.db) return;
+            state.isLoadingHistory = true;
+            if (!silent && state.activeView === 'reports') renderCurrentView();
+
+            try {
+                const [salesSnap, expSnap] = await Promise.all([
+                    getDocs(collection(state.db, 'tb_sales')),
+                    getDocs(collection(state.db, 'tb_expenses'))
+                ]);
+
+                const olderSales = [];
+                salesSnap.forEach(d => {
+                    const item = { id: d.id, ...d.data() };
+                    if ((item.createdAt || 0) < state.historyCutoffMs) olderSales.push(item);
+                });
+
+                const olderExpenses = [];
+                expSnap.forEach(d => {
+                    const item = { id: d.id, ...d.data() };
+                    if ((item.createdAt || 0) < state.historyCutoffMs) olderExpenses.push(item);
+                });
+
+                state.olderSales = olderSales;
+                state.olderExpenses = olderExpenses;
+                state.allHistoryLoaded = true;
+                rebuildMergedRecords();
+                if (!silent) showToast(`Historial completo cargado (${state.sales.length} ventas)`, 'success');
+            } catch (err) {
+                console.error('Error cargando historial completo:', err);
+                if (!silent) showToast('No se pudo cargar el historial antiguo', 'error');
+            } finally {
+                state.isLoadingHistory = false;
+                if (!silent) renderCurrentView();
+            }
+        }
+
+        // Carga los respaldos en la nube solo cuando la dueña entra a "BD y Backup"
+        async function loadBackupsOnDemand(force = false) {
+            if (!hasPerm('manage_backups') || !state.db) return;
+            if ((state.backupsLoaded && !force) || state.isLoadingBackups) return;
+
+            state.isLoadingBackups = true;
+            if (state.activeView === 'backups') renderCurrentView();
+
+            try {
+                const snap = await getDocs(collection(state.db, 'tb_backups'));
+                const list = [];
+                snap.forEach(d => list.push({ id: d.id, ...d.data() }));
+                list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                state.backups = list;
+                state.backupsLoaded = true;
+            } catch (err) {
+                console.warn('Error cargando respaldos:', err.code || err);
+            } finally {
+                state.isLoadingBackups = false;
+                if (state.activeView === 'backups') renderCurrentView();
+            }
+        }
+
+        // Suscripción segura en tiempo real respetando estrictamente el rol y ahorrando lecturas
         function subscribeToFirestore(isOwner, myEmail) {
             clearSubscriptions();
+            state.historyCutoffMs = Date.now() - (60 * 86400000);
 
             state.unsubscribers.push(
                 onSnapshot(doc(state.db, 'tb_settings', 'main'), (snap) => {
@@ -794,15 +1125,6 @@
                         list.sort((a, b) => (b.isPrimaryOwner ? 1 : 0) - (a.isPrimaryOwner ? 1 : 0) || (a.name || '').localeCompare(b.name || ''));
                         state.users = list;
                         if (state.activeView === 'team' || state.activeView === 'backups') renderCurrentView();
-                    })
-                );
-                state.unsubscribers.push(
-                    onSnapshot(collection(state.db, 'tb_backups'), (snap) => {
-                        const list = [];
-                        snap.forEach(d => list.push({ id: d.id, ...d.data() }));
-                        list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-                        state.backups = list;
-                        if (state.activeView === 'backups') renderCurrentView();
                     })
                 );
             } else {
@@ -831,25 +1153,44 @@
                 );
             }
 
-            const ops = [
-                { col: 'tb_products', key: 'products', sort: 'name' },
-                { col: 'tb_customers', key: 'customers', sort: 'name' },
-                { col: 'tb_sales', key: 'sales', sort: 'date' },
-                { col: 'tb_expenses', key: 'expenses', sort: 'date' }
-            ];
-
-            ops.forEach(({ col, key, sort }) => {
+            // Catálogo y vecinos: sincronización completa (documentos livianos y cacheados)
+            [
+                { col: 'tb_products', key: 'products' },
+                { col: 'tb_customers', key: 'customers' }
+            ].forEach(({ col, key }) => {
                 state.unsubscribers.push(
                     onSnapshot(collection(state.db, col), (snap) => {
                         const list = [];
                         snap.forEach(d => list.push({ id: d.id, ...d.data() }));
-                        if (sort === 'date') list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-                        else list.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+                        list.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
                         state[key] = list;
                         smartRefreshView();
                     }, (err) => console.warn(`Listener ${col}:`, err.code))
                 );
             });
+
+            // Ventas y gastos: ventana en vivo de los últimos 60 días para proteger las 50,000 lecturas/día
+            const recentSalesQuery = query(collection(state.db, 'tb_sales'), where('createdAt', '>=', state.historyCutoffMs));
+            state.unsubscribers.push(
+                onSnapshot(recentSalesQuery, (snap) => {
+                    const list = [];
+                    snap.forEach(d => list.push({ id: d.id, ...d.data() }));
+                    state.recentSales = list;
+                    rebuildMergedRecords();
+                    smartRefreshView();
+                }, (err) => console.warn('Listener tb_sales:', err.code))
+            );
+
+            const recentExpensesQuery = query(collection(state.db, 'tb_expenses'), where('createdAt', '>=', state.historyCutoffMs));
+            state.unsubscribers.push(
+                onSnapshot(recentExpensesQuery, (snap) => {
+                    const list = [];
+                    snap.forEach(d => list.push({ id: d.id, ...d.data() }));
+                    state.recentExpenses = list;
+                    rebuildMergedRecords();
+                    smartRefreshView();
+                }, (err) => console.warn('Listener tb_expenses:', err.code))
+            );
         }
 
         function smartRefreshView() {
@@ -918,6 +1259,7 @@
 
         function setCurrentStoreUser(userObj, notify = true) {
             state.currentUser = userObj;
+            document.getElementById('app-shell').classList.remove('hidden');
             updateStoreHeaders();
             updateUserUI();
             const allowed = getAllowedViews();
@@ -1071,6 +1413,9 @@
             state.activeView = viewId;
             renderNavigation();
             renderCurrentView();
+            if (viewId === 'backups' && !state.backupsLoaded) {
+                loadBackupsOnDemand();
+            }
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
@@ -1274,21 +1619,29 @@
                         const noStock = Boolean(p.noStockControl);
                         const outOfStock = !noStock && p.stock <= 0;
                         const lowStock = !noStock && p.stock > 0 && p.stock <= (p.minStock || 5);
+                        const hasPhoto = Boolean(p.photo);
                         return `
                             <button onclick="app.addToCart('${p.id}')" ${outOfStock ? 'disabled' : ''}
-                                class="relative bg-white rounded-2xl p-3.5 border-2 text-left transition flex flex-col justify-between min-h-[126px] ${
+                                class="relative bg-white rounded-2xl p-3 border-2 text-left transition flex flex-col justify-between min-h-[126px] ${
                                     outOfStock
                                         ? 'opacity-50 border-slate-100 cursor-not-allowed'
                                         : inCart
                                             ? 'border-emerald-500 bg-emerald-50/30 shadow-sm'
                                             : 'border-slate-200/80 hover:border-emerald-400 active:scale-[0.97]'
                                 }">
-                                ${inCart ? `<span class="absolute -top-2.5 -right-2.5 w-8 h-8 rounded-full bg-emerald-600 text-white text-sm font-extrabold flex items-center justify-center shadow-md">${inCart.qty}</span>` : ''}
+                                ${inCart ? `<span class="absolute -top-2.5 -right-2.5 z-10 w-8 h-8 rounded-full bg-emerald-600 text-white text-sm font-extrabold flex items-center justify-center shadow-md">${inCart.qty}</span>` : ''}
                                 <div>
+                                    ${hasPhoto ? `
+                                        <div class="w-full h-24 sm:h-28 rounded-xl overflow-hidden bg-slate-100 mb-2 border border-slate-100">
+                                            <img src="${escapeHtml(p.photo)}" alt="${escapeHtml(p.name)}" loading="lazy"
+                                                onerror="this.parentElement.classList.add('hidden')"
+                                                class="w-full h-full object-cover">
+                                        </div>
+                                    ` : ''}
                                     <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${escapeHtml(p.category)}</span>
                                     <h3 class="font-bold text-slate-900 text-sm leading-snug mt-0.5 line-clamp-2">${escapeHtml(p.name)}</h3>
                                 </div>
-                                <div class="mt-3 flex items-end justify-between gap-1">
+                                <div class="mt-2.5 flex items-end justify-between gap-1">
                                     <span class="text-lg font-extrabold text-emerald-700">${formatBs(p.price)}</span>
                                     <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${
                                         noStock ? 'bg-teal-50 text-teal-700' : outOfStock ? 'bg-red-100 text-red-700' : lowStock ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
@@ -1758,24 +2111,38 @@
 
                 return `
                     <div class="bg-white rounded-2xl p-4 border ${exp?.type === 'expired' ? 'border-red-300' : isLow ? 'border-amber-300' : 'border-slate-200'} flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div class="min-w-0 flex-1">
-                            <div class="flex items-center gap-2 flex-wrap">
-                                <h3 class="font-bold text-slate-900 text-sm">${escapeHtml(p.name)}</h3>
-                                <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[10px] font-bold">${escapeHtml(p.category)}</span>
-                                ${exp ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${exp.badge}"><i class="fa-solid fa-clock mr-1"></i>${exp.text}</span>` : ''}
-                            </div>
-                            <div class="flex items-center gap-3.5 mt-1.5 flex-wrap text-xs">
-                                <span class="font-extrabold text-emerald-700 text-sm">Venta: ${formatBs(p.price)}</span>
-                                ${canSeeCosts ? `<span class="text-slate-500">Compra: <b>${formatBs(p.cost)}</b> (+${margin}%)</span>` : ''}
-                                ${noStock ? `
-                                    <span class="px-2.5 py-0.5 rounded-lg font-bold bg-teal-50 text-teal-700">
-                                        <i class="fa-solid fa-infinity mr-1"></i>Sin conteo (Libre)
-                                    </span>
+                        <div class="flex items-center gap-3 min-w-0 flex-1">
+                            <button type="button" ${canEdit ? `onclick="app.openProductModal('${p.id}')"` : 'disabled'}
+                                class="w-14 h-14 rounded-xl overflow-hidden bg-slate-100 border border-slate-200/80 flex items-center justify-center shrink-0 ${canEdit ? 'hover:border-emerald-400 active:scale-95 transition' : ''}"
+                                title="${canEdit ? 'Toca para cambiar o agregar foto' : ''}">
+                                ${p.photo ? `
+                                    <img src="${escapeHtml(p.photo)}" alt="${escapeHtml(p.name)}" loading="lazy"
+                                        onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden')"
+                                        class="w-full h-full object-cover">
+                                    <i class="fa-solid fa-camera text-slate-400 text-base hidden"></i>
                                 ` : `
-                                    <span class="px-2.5 py-0.5 rounded-lg font-bold ${isLow ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}">
-                                        Stock: ${p.stock} ${escapeHtml(p.unit || 'u.')}
-                                    </span>
+                                    <i class="fa-solid fa-camera text-slate-300 text-base"></i>
                                 `}
+                            </button>
+                            <div class="min-w-0 flex-1">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <h3 class="font-bold text-slate-900 text-sm">${escapeHtml(p.name)}</h3>
+                                    <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[10px] font-bold">${escapeHtml(p.category)}</span>
+                                    ${exp ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${exp.badge}"><i class="fa-solid fa-clock mr-1"></i>${exp.text}</span>` : ''}
+                                </div>
+                                <div class="flex items-center gap-3.5 mt-1.5 flex-wrap text-xs">
+                                    <span class="font-extrabold text-emerald-700 text-sm">Venta: ${formatBs(p.price)}</span>
+                                    ${canSeeCosts ? `<span class="text-slate-500">Compra: <b>${formatBs(p.cost)}</b> (+${margin}%)</span>` : ''}
+                                    ${noStock ? `
+                                        <span class="px-2.5 py-0.5 rounded-lg font-bold bg-teal-50 text-teal-700">
+                                            <i class="fa-solid fa-infinity mr-1"></i>Sin conteo (Libre)
+                                        </span>
+                                    ` : `
+                                        <span class="px-2.5 py-0.5 rounded-lg font-bold ${isLow ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}">
+                                            Stock: ${p.stock} ${escapeHtml(p.unit || 'u.')}
+                                        </span>
+                                    `}
+                                </div>
                             </div>
                         </div>
                         <div class="flex items-center gap-2 shrink-0">
@@ -1801,6 +2168,8 @@
             const p = productId ? state.products.find(x => x.id === productId) : null;
             const canSeeCosts = hasPerm('view_costs');
             const noStock = Boolean(p && p.noStockControl);
+            state.productPhotoDraft = (p && p.photo) ? p.photo : '';
+            const isWebUrl = state.productPhotoDraft.startsWith('http');
 
             openModal(`
                 <form onsubmit="app.saveProductForm(event)" class="p-6 space-y-4">
@@ -1809,6 +2178,44 @@
                         <button type="button" onclick="app.closeModal()" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                     <input type="hidden" id="prod-id" value="${p ? p.id : ''}">
+
+                    <!-- Foto del Producto (Cámara, Galería o Enlace) -->
+                    <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                        <div class="flex items-center gap-3.5">
+                            <div class="w-20 h-20 rounded-2xl border-2 border-dashed border-slate-300 bg-white overflow-hidden flex items-center justify-center shrink-0">
+                                <img id="prod-photo-preview" src="${state.productPhotoDraft ? escapeHtml(state.productPhotoDraft) : ''}" alt="Vista previa"
+                                    onerror="app.clearProductPhoto(true)"
+                                    class="${state.productPhotoDraft ? '' : 'hidden'} w-full h-full object-cover">
+                                <div id="prod-photo-placeholder" class="${state.productPhotoDraft ? 'hidden' : ''} text-center text-slate-400">
+                                    <i class="fa-solid fa-camera text-xl block"></i>
+                                    <span class="text-[9px] font-bold">Sin foto</span>
+                                </div>
+                            </div>
+                            <div class="flex-1 min-w-0 space-y-2">
+                                <p class="text-xs font-extrabold text-slate-700">Foto del Producto (Opcional)</p>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <button type="button" onclick="document.getElementById('prod-photo-camera').click()"
+                                        class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs">
+                                        <i class="fa-solid fa-camera"></i><span>Cámara</span>
+                                    </button>
+                                    <button type="button" onclick="document.getElementById('prod-photo-gallery').click()"
+                                        class="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold flex items-center gap-1.5">
+                                        <i class="fa-solid fa-images"></i><span>Galería</span>
+                                    </button>
+                                    <button type="button" id="prod-photo-remove-btn" onclick="app.clearProductPhoto()"
+                                        class="${state.productPhotoDraft ? '' : 'hidden'} px-2.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold" title="Quitar foto">
+                                        <i class="fa-solid fa-trash"></i>
+                                    </button>
+                                </div>
+                                <p id="prod-photo-status" class="text-[10px] text-slate-500">Se comprime sola para ahorrar datos y espacio.</p>
+                            </div>
+                        </div>
+                        <input type="file" id="prod-photo-camera" accept="image/*" capture="environment" class="hidden" onchange="app.handleProductPhotoFile(event)">
+                        <input type="file" id="prod-photo-gallery" accept="image/*" class="hidden" onchange="app.handleProductPhotoFile(event)">
+                        <input type="url" id="prod-photo-url" value="${isWebUrl ? escapeHtml(state.productPhotoDraft) : ''}" oninput="app.handleProductPhotoUrl(this.value)"
+                            placeholder="O pega un enlace web de imagen (https://...)"
+                            class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-600 outline-none focus:ring-2 focus:ring-emerald-500">
+                    </div>
 
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">Nombre del Producto *</label>
@@ -1905,6 +2312,104 @@
             if (stockInput) stockInput.required = !isNoStock;
         }
 
+        // Recorta al centro en cuadrado (200x200) y comprime la foto (~7 KB) para ahorrar megas en Firebase
+        function compressProductPhoto(file) {
+            return new Promise((resolve, reject) => {
+                const objUrl = URL.createObjectURL(file);
+                const img = new Image();
+                img.onload = () => {
+                    try {
+                        const target = 200;
+                        const side = Math.min(img.width, img.height);
+                        const sx = (img.width - side) / 2;
+                        const sy = (img.height - side) / 2;
+                        const canvas = document.createElement('canvas');
+                        canvas.width = target;
+                        canvas.height = target;
+                        const ctx = canvas.getContext('2d');
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(0, 0, target, target);
+                        ctx.drawImage(img, sx, sy, side, side, 0, 0, target, target);
+                        const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+                        URL.revokeObjectURL(objUrl);
+                        resolve(dataUrl);
+                    } catch (err) {
+                        URL.revokeObjectURL(objUrl);
+                        reject(err);
+                    }
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(objUrl);
+                    reject(new Error('No se pudo leer la imagen'));
+                };
+                img.src = objUrl;
+            });
+        }
+
+        function updateProductPhotoPreviewUI(src, statusText = '') {
+            const img = document.getElementById('prod-photo-preview');
+            const placeholder = document.getElementById('prod-photo-placeholder');
+            const removeBtn = document.getElementById('prod-photo-remove-btn');
+            const statusEl = document.getElementById('prod-photo-status');
+            if (img) {
+                if (src) {
+                    img.src = src;
+                    img.classList.remove('hidden');
+                } else {
+                    img.removeAttribute('src');
+                    img.classList.add('hidden');
+                }
+            }
+            if (placeholder) placeholder.classList.toggle('hidden', Boolean(src));
+            if (removeBtn) removeBtn.classList.toggle('hidden', !src);
+            if (statusEl && statusText) statusEl.textContent = statusText;
+        }
+
+        async function handleProductPhotoFile(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+            const statusEl = document.getElementById('prod-photo-status');
+            if (statusEl) statusEl.textContent = 'Optimizando foto...';
+            try {
+                const compressed = await compressProductPhoto(file);
+                state.productPhotoDraft = compressed;
+                const urlInput = document.getElementById('prod-photo-url');
+                if (urlInput) urlInput.value = '';
+                const kb = Math.max(1, Math.round((compressed.length * 0.75) / 1024));
+                updateProductPhotoPreviewUI(compressed, `Foto lista y optimizada (${kb} KB)`);
+            } catch (err) {
+                console.error(err);
+                showToast('No se pudo procesar esa foto. Prueba otra imagen.', 'error');
+                if (statusEl) statusEl.textContent = 'Se comprime sola para ahorrar datos y espacio.';
+            } finally {
+                event.target.value = '';
+            }
+        }
+
+        function handleProductPhotoUrl(val) {
+            const clean = (val || '').trim();
+            if (!clean) {
+                state.productPhotoDraft = '';
+                updateProductPhotoPreviewUI('', 'Se comprime sola para ahorrar datos y espacio.');
+                return;
+            }
+            if (clean.startsWith('http://') || clean.startsWith('https://')) {
+                state.productPhotoDraft = clean;
+                updateProductPhotoPreviewUI(clean, 'Usando imagen desde enlace web.');
+            }
+        }
+
+        function clearProductPhoto(fromError = false) {
+            state.productPhotoDraft = '';
+            const cam = document.getElementById('prod-photo-camera');
+            const gal = document.getElementById('prod-photo-gallery');
+            const url = document.getElementById('prod-photo-url');
+            if (cam) cam.value = '';
+            if (gal) gal.value = '';
+            if (url && !fromError) url.value = '';
+            updateProductPhotoPreviewUI('', fromError ? 'No se pudo cargar ese enlace de imagen.' : 'Se comprime sola para ahorrar datos y espacio.');
+        }
+
         async function saveProductForm(e) {
             e.preventDefault();
             const id = document.getElementById('prod-id').value || 'p_' + Date.now();
@@ -1920,9 +2425,11 @@
                 stock: noStockControl ? 0 : (parseFloat(document.getElementById('prod-stock').value) || 0),
                 minStock: noStockControl ? 0 : (parseFloat(document.getElementById('prod-min').value) || 5),
                 unit: document.getElementById('prod-unit').value.trim() || 'u.',
-                expiryDate: document.getElementById('prod-expiry').value || ''
+                expiryDate: document.getElementById('prod-expiry').value || '',
+                photo: state.productPhotoDraft || ''
             };
             await dbSave('tb_products', docData);
+            state.productPhotoDraft = '';
             closeModal();
             showToast('Producto guardado', 'success');
         }
@@ -2263,6 +2770,19 @@
                         </div>
                     </div>
 
+                    ${state.reportPeriod === 'all' && !state.allHistoryLoaded ? `
+                        <div class="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-blue-900">
+                            <div class="flex items-center gap-2">
+                                <i class="fa-solid fa-leaf text-emerald-600 text-base shrink-0"></i>
+                                <span><b>Modo Ahorro Firebase activo:</b> mostrando los últimos 60 días para cuidar tu plan gratuito.</span>
+                            </div>
+                            <button onclick="app.loadAllHistoryOnDemand()" ${state.isLoadingHistory ? 'disabled' : ''}
+                                class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-xs shrink-0">
+                                ${state.isLoadingHistory ? '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Cargando...' : '<i class="fa-solid fa-clock-rotate-left mr-1"></i>Cargar meses anteriores'}
+                            </button>
+                        </div>
+                    ` : ''}
+
                     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
                         <div class="bg-white p-4 rounded-2xl border border-slate-200">
                             <p class="text-xs font-bold text-slate-500">Ventas Totales</p>
@@ -2413,14 +2933,20 @@
             e.preventDefault();
             const id = document.getElementById('exp-id').value || 'ex_' + Date.now();
             const existing = state.expenses.find(x => x.id === id);
-            await dbSave('tb_expenses', {
+            const updatedExp = {
                 id,
                 description: document.getElementById('exp-desc').value.trim(),
                 amount: parseFloat(document.getElementById('exp-amount').value) || 0,
                 category: document.getElementById('exp-cat').value,
                 by: existing ? existing.by : state.currentUser.name,
                 createdAt: existing ? existing.createdAt : Date.now()
-            });
+            };
+            await dbSave('tb_expenses', updatedExp);
+            const oldIdx = state.olderExpenses.findIndex(x => x.id === id);
+            if (oldIdx !== -1) {
+                state.olderExpenses[oldIdx] = updatedExp;
+                rebuildMergedRecords();
+            }
             closeModal();
             showToast(existing ? 'Gasto actualizado' : 'Gasto registrado', 'success');
         }
@@ -2432,10 +2958,20 @@
             const ok = await showConfirm('Eliminar Gasto', `¿Borrar el gasto "${ex.description}" de ${formatBs(ex.amount)}?`);
             if (!ok) return;
             await dbDelete('tb_expenses', expenseId);
+            const oldIdx = state.olderExpenses.findIndex(x => x.id === expenseId);
+            if (oldIdx !== -1) {
+                state.olderExpenses.splice(oldIdx, 1);
+                rebuildMergedRecords();
+                renderCurrentView();
+            }
             showToast('Gasto eliminado', 'info');
         }
 
-        function exportSalesCsv() {
+        async function exportSalesCsv() {
+            if (!state.allHistoryLoaded) {
+                showToast('Cargando historial completo para Excel...', 'info');
+                await loadAllHistoryOnDemand(true);
+            }
             const validSales = state.sales.filter(s => s.status !== 'voided');
             if (validSales.length === 0) return showToast('No hay ventas para exportar', 'info');
             const headers = ['Fecha', 'Vendedor', 'Metodo Pago', 'Cliente', 'Detalle', 'Total (Bs)', 'Ganancia (Bs)', 'Editada Por'];
@@ -2825,9 +3361,15 @@
                 }
 
                 await runWrite(batch.commit());
+                const oldIdx = state.olderSales.findIndex(x => x.id === oldSale.id);
+                if (oldIdx !== -1) {
+                    state.olderSales[oldIdx] = updatedSale;
+                    rebuildMergedRecords();
+                }
                 state.editingSaleDraft = null;
                 closeModal();
                 showToast('Venta actualizada. Stock, caja y fiados al día', 'success');
+                if (oldIdx !== -1) renderCurrentView();
             } catch (err) {
                 console.error('Error al editar venta:', err);
                 showToast('No se pudo actualizar la venta', 'error');
@@ -2889,8 +3431,14 @@
                 }
 
                 await runWrite(batch.commit());
+                const oldIdx = state.olderSales.findIndex(x => x.id === s.id);
+                if (oldIdx !== -1) {
+                    state.olderSales.splice(oldIdx, 1);
+                    rebuildMergedRecords();
+                }
                 if (fromModal) closeModal();
                 showToast('Venta eliminada. Stock, caja y fiados actualizados', 'success');
+                if (oldIdx !== -1) renderCurrentView();
             } catch (err) {
                 console.error('Error al eliminar venta:', err);
                 showToast('No se pudo eliminar la venta', 'error');
@@ -3105,15 +3653,24 @@
         // =========================================================================
         function renderBackupsView(container) {
             if (!hasPerm('manage_backups')) return;
+            if (!state.backupsLoaded && !state.isLoadingBackups) {
+                setTimeout(() => loadBackupsOnDemand(), 0);
+            }
+
+            const photosCount = state.products.filter(p => p.photo && p.photo.startsWith('data:')).length;
+            const totalPhotosKb = Math.round(
+                state.products.reduce((acc, p) => acc + (p.photo && p.photo.startsWith('data:') ? p.photo.length * 0.75 : 0), 0) / 1024
+            );
+            const photosSizeLabel = totalPhotosKb >= 1024 ? `${(totalPhotosKb / 1024).toFixed(2)} MB` : `${totalPhotosKb} KB`;
 
             const dbCollections = [
                 { name: 'tb_settings', label: 'Ajustes Tienda', count: 1, icon: 'fa-store' },
                 { name: 'tb_users', label: 'Cuentas Google', count: state.users.length, icon: 'fa-users' },
                 { name: 'tb_products', label: 'Productos', count: state.products.length, icon: 'fa-box' },
                 { name: 'tb_customers', label: 'Vecinos Fiados', count: state.customers.length, icon: 'fa-book-open' },
-                { name: 'tb_sales', label: 'Ventas', count: state.sales.length, icon: 'fa-receipt' },
-                { name: 'tb_expenses', label: 'Gastos', count: state.expenses.length, icon: 'fa-money-bill-transfer' },
-                { name: 'tb_backups', label: 'Respaldos', count: state.backups.length, icon: 'fa-cloud-arrow-up' }
+                { name: 'tb_sales', label: state.allHistoryLoaded ? 'Ventas (Total)' : 'Ventas (60d)', count: state.sales.length, icon: 'fa-receipt' },
+                { name: 'tb_expenses', label: state.allHistoryLoaded ? 'Gastos (Total)' : 'Gastos (60d)', count: state.expenses.length, icon: 'fa-money-bill-transfer' },
+                { name: 'tb_backups', label: 'Respaldos', count: state.backupsLoaded ? state.backups.length : '...', icon: 'fa-cloud-arrow-up' }
             ];
 
             container.innerHTML = `
@@ -3153,6 +3710,30 @@
                                 </div>
                             `).join('')}
                         </div>
+
+                        <div class="mt-4 pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                            <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200/70 flex items-center gap-2.5">
+                                <i class="fa-solid fa-bolt text-emerald-600 text-base shrink-0"></i>
+                                <div class="min-w-0">
+                                    <p class="font-extrabold text-emerald-900">Caché Local de Fotos</p>
+                                    <p class="text-[11px] text-emerald-800 truncate">${state.cacheMode === 'local' ? 'Activa en este dispositivo' : 'Modo memoria'} • ${photosCount} fotos (${photosSizeLabel})</p>
+                                </div>
+                            </div>
+                            <div class="p-3 rounded-2xl bg-blue-50/70 border border-blue-200/70 flex items-center gap-2.5">
+                                <i class="fa-solid fa-leaf text-blue-600 text-base shrink-0"></i>
+                                <div class="min-w-0">
+                                    <p class="font-extrabold text-blue-900">Ahorro de Lecturas</p>
+                                    <p class="text-[11px] text-blue-800 truncate">${state.allHistoryLoaded ? 'Historial completo cargado' : 'Últimos 60 días activos'}</p>
+                                </div>
+                            </div>
+                            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center gap-2.5">
+                                <i class="fa-solid fa-cloud text-slate-600 text-base shrink-0"></i>
+                                <div class="min-w-0">
+                                    <p class="font-extrabold text-slate-800">Backups Bajo Demanda</p>
+                                    <p class="text-[11px] text-slate-500 truncate">No consumen megas al abrir la app</p>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="bg-white rounded-3xl border border-slate-200 p-5">
@@ -3176,12 +3757,17 @@
                         </div>
 
                         <div class="mt-5 pt-4 border-t border-slate-100">
-                            <h4 class="text-xs font-extrabold text-slate-600 uppercase tracking-wider mb-2.5">Copias en la Nube (${state.backups.length})</h4>
+                            <div class="flex items-center justify-between gap-2 mb-2.5">
+                                <h4 class="text-xs font-extrabold text-slate-600 uppercase tracking-wider">Copias en la Nube (${state.backupsLoaded ? state.backups.length : '...'})</h4>
+                                ${state.backups.length > 3 ? '<span class="text-[11px] font-bold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg">Tip: guarda máx. 3 en nube y el resto en Drive</span>' : ''}
+                            </div>
                             <div class="space-y-2">
-                                ${state.backups.length === 0 ? '<p class="text-xs text-slate-400 text-center py-4">Sin copias todavía.</p>' : state.backups.map(b => `
+                                ${state.isLoadingBackups ? '<p class="text-xs text-slate-400 text-center py-4"><i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Cargando copias de seguridad...</p>' : state.backups.length === 0 ? '<p class="text-xs text-slate-400 text-center py-4">Sin copias todavía.</p>' : state.backups.map(b => {
+                                    const sizeKb = b.snapshotJson ? Math.max(1, Math.round(b.snapshotJson.length / 1024)) : 0;
+                                    return `
                                     <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                         <div>
-                                            <p class="text-xs font-bold text-slate-900">${formatDateTime(b.createdAt)}</p>
+                                            <p class="text-xs font-bold text-slate-900">${formatDateTime(b.createdAt)} ${sizeKb ? `<span class="text-[10px] font-semibold text-slate-400 ml-1">(${sizeKb} KB)</span>` : ''}</p>
                                             <p class="text-[11px] text-slate-500">${escapeHtml(b.googleEmail)} • ${escapeHtml(b.summary || '')}</p>
                                         </div>
                                         <div class="flex gap-2">
@@ -3189,7 +3775,7 @@
                                             <button onclick="app.deleteCloudBackup('${b.id}')" class="p-2 rounded-xl bg-red-50 text-red-600 text-xs"><i class="fa-solid fa-trash"></i></button>
                                         </div>
                                     </div>
-                                `).join('')}
+                                `;}).join('')}
                             </div>
                         </div>
                     </div>
@@ -3242,18 +3828,43 @@
         }
 
         async function createCloudBackup() {
+            if (!state.allHistoryLoaded) {
+                showToast('Reuniendo historial completo para el backup...', 'info');
+                await loadAllHistoryOnDemand(true);
+            }
             const payload = buildBackupPayload();
+            let jsonStr = JSON.stringify(payload);
+            let strippedPhotos = false;
+            // Protege el espacio y el límite de 1 MB por documento en Firestore
+            if (jsonStr.length > 500000) {
+                const lightPayload = {
+                    ...payload,
+                    products: payload.products.map(({ photo, ...rest }) => rest)
+                };
+                jsonStr = JSON.stringify(lightPayload);
+                strippedPhotos = true;
+            }
             await dbSave('tb_backups', {
                 id: 'bk_' + Date.now(),
                 googleEmail: state.currentUser.email,
                 createdAt: Date.now(),
-                summary: `${state.products.length} prod. • ${state.sales.length} ventas • ${state.customers.length} vecinos`,
-                snapshotJson: JSON.stringify(payload)
+                summary: `${state.products.length} prod. • ${state.sales.length} ventas • ${state.customers.length} vecinos${strippedPhotos ? ' (sin fotos por tamaño)' : ''}`,
+                snapshotJson: jsonStr
             });
-            showToast('¡Copia de seguridad guardada en la nube!', 'success');
+            await loadBackupsOnDemand(true);
+            showToast(
+                strippedPhotos
+                    ? 'Backup guardado en la nube (usa "Google Drive" para respaldo completo con fotos)'
+                    : '¡Copia de seguridad guardada en la nube!',
+                'success'
+            );
         }
 
-        function exportJsonBackup() {
+        async function exportJsonBackup() {
+            if (!state.allHistoryLoaded) {
+                showToast('Reuniendo historial completo para Google Drive...', 'info');
+                await loadAllHistoryOnDemand(true);
+            }
             const blob = new Blob([JSON.stringify(buildBackupPayload(), null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -3295,7 +3906,11 @@
 
         async function deleteCloudBackup(id) {
             const ok = await showConfirm('Eliminar Respaldo', '¿Borrar esta copia de seguridad?');
-            if (ok) { await dbDelete('tb_backups', id); showToast('Respaldo eliminado', 'info'); }
+            if (ok) {
+                await dbDelete('tb_backups', id);
+                await loadBackupsOnDemand(true);
+                showToast('Respaldo eliminado', 'info');
+            }
         }
 
         function handleJsonFileRestore(event) {
@@ -3544,13 +4159,13 @@
             addToCart, updateCartQty, openCartQtyModal, closeQtyModal, setCartQtyDirect, clearCart,
             openQuickSaleModal, addQuickSaleToCart, openRecentSalesModal, reopenReceipt,
             openCheckoutModal, selectPayMethod, calcChange, setBillAmount, confirmSale,
-            openProductModal, toggleProdStockControl, saveProductForm, openRestockModal, saveRestockForm, deleteProduct,
+            openProductModal, toggleProdStockControl, handleProductPhotoFile, handleProductPhotoUrl, clearProductPhoto, saveProductForm, openRestockModal, saveRestockForm, deleteProduct,
             openCustomerModal, saveCustomerForm, deleteCustomer, openPayDebtModal, savePayDebtForm, openCustomerHistoryModal,
             openExpenseModal, saveExpenseForm, deleteExpense, openEditSaleModal, editSaleAddProduct, editSaleAddQuick,
             editSaleUpdateItem, editSaleRemoveItem, editSaleTogglePayMethod, saveEditedSale, deleteSale, voidSale: deleteSale, exportSalesCsv,
             openUserRoleModal, applyPresetSwitches, saveUserRoleForm, toggleUserActive, deleteTeamUser,
-            loadStarterProducts, createCloudBackup, exportJsonBackup, restoreCloudBackup, deleteCloudBackup, handleJsonFileRestore,
-            saveStoreSettingsForm, shareWhatsApp, shareWhatsAppByKey, closeModal
+            loadStarterProducts, loadAllHistoryOnDemand, loadBackupsOnDemand, createCloudBackup, exportJsonBackup, restoreCloudBackup, deleteCloudBackup, handleJsonFileRestore,
+            saveStoreSettingsForm, shareWhatsApp, shareWhatsAppByKey, triggerInstallApp, closeModal
         };
 
         window.onload = initApp;
