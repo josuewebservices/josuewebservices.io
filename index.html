@@ -305,18 +305,16 @@
     <input type="file" id="json-restore-input" accept=".json,application/json" class="hidden" onchange="app.handleJsonFileRestore(event)">
 
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
         import {
             getAuth,
             GoogleAuthProvider,
             signInWithPopup,
             signOut,
             onAuthStateChanged
-        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
         import {
             initializeFirestore,
-            persistentLocalCache,
-            persistentMultipleTabManager,
             getFirestore,
             collection,
             doc,
@@ -325,7 +323,7 @@
             deleteDoc,
             onSnapshot,
             writeBatch
-        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
         // =========================================================================
         // 1. CONEXIÓN REAL CON TU PROYECTO FIREBASE (tienda-de-mama)
@@ -463,10 +461,10 @@
                 const fbApp = initializeApp(FIREBASE_CONFIG);
                 state.auth = getAuth(fbApp);
 
-                // Base de datos Firestore con caché persistente para trabajar incluso sin internet
+                // Conexión Firestore estable y compatible con Brave, Chrome y redes móviles
                 try {
                     state.db = initializeFirestore(fbApp, {
-                        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+                        experimentalAutoDetectLongPolling: true
                     });
                 } catch (_) {
                     state.db = getFirestore(fbApp);
@@ -531,10 +529,12 @@
             let step = '1. Actualizando token de Google';
             let email = (fbUser.email || '').trim().toLowerCase();
             let tokenEmail = '';
+            let rawToken = '';
 
             try {
-                // Fuerza un token recién emitido para evitar sesiones viejas en caché
+                // Fuerza un token recién emitido y espera brevemente a que Firestore lo reciba
                 const tokenResult = await fbUser.getIdTokenResult(true);
+                rawToken = tokenResult?.token || '';
                 tokenEmail = (tokenResult?.claims?.email || '').trim().toLowerCase();
                 email = tokenEmail || email;
 
@@ -543,6 +543,8 @@
                     await signOut(state.auth);
                     return;
                 }
+
+                await new Promise(r => setTimeout(r, 300));
 
                 step = '2. Leyendo configuración (tb_settings/main)';
                 const settingsRef = doc(state.db, 'tb_settings', 'main');
@@ -608,18 +610,27 @@
                 setCurrentStoreUser(activeProfile, true);
             } catch (err) {
                 console.error('Error al verificar BD:', step, err);
+                let restDiag = '';
+                if (rawToken) {
+                    try {
+                        const r = await fetch(
+                            `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/tb_settings/main`,
+                            { headers: { Authorization: `Bearer ${rawToken}` } }
+                        );
+                        const txt = await r.text();
+                        restDiag = `<br>REST (${r.status}): ${escapeHtml(txt.slice(0, 220))}`;
+                    } catch (re) {
+                        restDiag = `<br>REST error: ${escapeHtml(re.message)}`;
+                    }
+                }
                 const detail = `
                     <div class="mt-2 pt-2 border-t border-red-200/80 text-[11px] font-mono break-all">
                         Paso: ${escapeHtml(step)}<br>
-                        Correo: ${escapeHtml(email || '(vacío)')} | Token: ${escapeHtml(tokenEmail || '(sin email en token)')}<br>
-                        Detalle: ${escapeHtml(err.code || '')} — ${escapeHtml(err.message || '')}
+                        Correo: ${escapeHtml(email || '(vacío)')} | Token: ${escapeHtml(tokenEmail || '(sin email)')}<br>
+                        Detalle: ${escapeHtml(err.code || '')} — ${escapeHtml(err.message || '')}${restDiag}
                     </div>
                 `;
-                if (err.code === 'permission-denied') {
-                    showAuthError(`<b>Permiso rechazado por Firebase:</b>${detail}`);
-                } else {
-                    showAuthError(`<b>No se pudo conectar con la base de datos:</b>${detail}`);
-                }
+                showAuthError(`<b>Permiso rechazado por Firebase:</b>${detail}`);
                 await signOut(state.auth);
             }
         }
@@ -675,7 +686,7 @@
                 initialCustomers.forEach(c => batch.set(doc(state.db, 'tb_customers', c.id), c));
 
                 const initialSnapshot = {
-                    version: '3.4-prod-bolivia',
+                    version: '3.5-prod-bolivia',
                     exportedAt: now,
                     googleAccount: email,
                     settings: settingsDoc,
@@ -2746,11 +2757,8 @@
 
             try {
                 const batch = writeBatch(state.db);
-
-                // 1. Actualizar la venta
                 batch.set(doc(state.db, 'tb_sales', oldSale.id), updatedSale);
 
-                // 2. Ajustar stock en inventario
                 for (const [prodId, delta] of Object.entries(stockDelta)) {
                     if (delta === 0) continue;
                     const p = state.products.find(x => x.id === prodId);
@@ -2762,7 +2770,6 @@
                     }
                 }
 
-                // 3. Ajustar Cuaderno de Fiados según cambio de método/vecino/monto
                 const oldIsFiado = oldSale.paymentMethod === 'fiado' && Boolean(oldSale.customerId);
                 const newIsFiado = newMethod === 'fiado' && Boolean(newCustomerId);
 
@@ -2847,10 +2854,8 @@
 
             try {
                 const batch = writeBatch(state.db);
-                // 1. Eliminar definitivamente la venta de Firebase
                 batch.delete(doc(state.db, 'tb_sales', s.id));
 
-                // 2. Devolver stock a cada producto que sí lleve conteo de inventario
                 for (const item of (s.items || [])) {
                     if (item.isQuick) continue;
                     const p = state.products.find(x => x.id === item.id);
@@ -2862,7 +2867,6 @@
                     }
                 }
 
-                // 3. Si fue al fiado, revertir la deuda y limpiar el historial del vecino
                 if (s.paymentMethod === 'fiado' && s.customerId) {
                     const cust = state.customers.find(c => c.id === s.customerId);
                     if (cust) {
@@ -3225,7 +3229,7 @@
 
         function buildBackupPayload() {
             return {
-                version: '3.4-prod-bolivia',
+                version: '3.5-prod-bolivia',
                 exportedAt: Date.now(),
                 googleAccount: state.currentUser.email,
                 settings: state.settings,
