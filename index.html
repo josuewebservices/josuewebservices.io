@@ -525,11 +525,26 @@
 
         // Verifica si la base de datos ya fue creada o si es la primera vez
         async function verifyUserAndDatabase(fbUser) {
-            const email = (fbUser.email || '').trim().toLowerCase();
             const errBox = document.getElementById('real-auth-error');
             if (errBox) errBox.classList.add('hidden');
 
+            let step = '1. Actualizando token de Google';
+            let email = (fbUser.email || '').trim().toLowerCase();
+            let tokenEmail = '';
+
             try {
+                // Fuerza un token recién emitido para evitar sesiones viejas en caché
+                const tokenResult = await fbUser.getIdTokenResult(true);
+                tokenEmail = (tokenResult?.claims?.email || '').trim().toLowerCase();
+                email = tokenEmail || email;
+
+                if (!email) {
+                    showAuthError('Tu cuenta de Google no devolvió un correo electrónico válido en el token de sesión.');
+                    await signOut(state.auth);
+                    return;
+                }
+
+                step = '2. Leyendo configuración (tb_settings/main)';
                 const settingsRef = doc(state.db, 'tb_settings', 'main');
                 const settingsSnap = await getDoc(settingsRef);
 
@@ -548,6 +563,7 @@
                 state.settings = { ...state.settings, ...settingsData };
 
                 const isOwner = (settingsData.ownerEmail || '').trim().toLowerCase() === email;
+                step = `3. Verificando usuario (tb_users/${email})`;
                 const userDocRef = doc(state.db, 'tb_users', email);
                 const userSnap = await getDoc(userDocRef);
 
@@ -557,6 +573,7 @@
                     if (userSnap.exists()) {
                         activeProfile = { id: userSnap.id, ...userSnap.data(), role: 'admin', isPrimaryOwner: true, active: true };
                     } else {
+                        step = `4. Creando perfil de dueña (tb_users/${email})`;
                         activeProfile = {
                             id: email,
                             email,
@@ -590,11 +607,18 @@
                 subscribeToFirestore(isOwner, email);
                 setCurrentStoreUser(activeProfile, true);
             } catch (err) {
-                console.error('Error al verificar BD:', err);
+                console.error('Error al verificar BD:', step, err);
+                const detail = `
+                    <div class="mt-2 pt-2 border-t border-red-200/80 text-[11px] font-mono break-all">
+                        Paso: ${escapeHtml(step)}<br>
+                        Correo: ${escapeHtml(email || '(vacío)')} | Token: ${escapeHtml(tokenEmail || '(sin email en token)')}<br>
+                        Detalle: ${escapeHtml(err.code || '')} — ${escapeHtml(err.message || '')}
+                    </div>
+                `;
                 if (err.code === 'permission-denied') {
-                    showAuthError(`<b>Faltan las Reglas de Seguridad en Firestore:</b> Ve a Firebase → Firestore Database → pestaña <b>Reglas</b>, pega las reglas actualizadas de tu guía y presiona <b>Publicar</b>.`);
+                    showAuthError(`<b>Permiso rechazado por Firebase:</b>${detail}`);
                 } else {
-                    showAuthError(`No se pudo conectar con la base de datos (${escapeHtml(err.code || err.message)}).`);
+                    showAuthError(`<b>No se pudo conectar con la base de datos:</b>${detail}`);
                 }
                 await signOut(state.auth);
             }
