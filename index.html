@@ -346,12 +346,13 @@
         const PERMISSIONS_CATALOG = [
             { key: 'pos_sell', label: 'Vender en mostrador', desc: 'Usar el Punto de Venta y cobrar' },
             { key: 'quick_sale', label: 'Venta rápida (monto libre)', desc: 'Cobrar productos sueltos o sin código' },
+            { key: 'edit_sales', label: 'Editar ventas', desc: 'Corregir cantidad, precio o pago de ventas (actualiza stock y fiados)' },
+            { key: 'void_sales', label: 'Eliminar ventas', desc: 'Borrar una venta por completo devolviendo el stock' },
             { key: 'manage_fiados', label: 'Anotar fiados y cobrar', desc: 'Registrar deudas de vecinos y abonos' },
             { key: 'restock', label: 'Aumentar stock (+ mercadería)', desc: 'Sumar productos cuando llega proveedor' },
             { key: 'edit_products', label: 'Crear productos y cambiar precios', desc: 'Agregar nuevos ítems o modificar precios' },
             { key: 'delete_products', label: 'Eliminar productos', desc: 'Borrar productos del catálogo' },
-            { key: 'view_reports', label: 'Ver caja del día y gastos', desc: 'Consultar ventas y anotar gastos' },
-            { key: 'void_sales', label: 'Editar y eliminar ventas', desc: 'Corregir o borrar ventas, ajustando stock, caja y fiados' },
+            { key: 'view_reports', label: 'Ver caja del día y gastos', desc: 'Consultar totales de ventas y anotar gastos' },
             { key: 'view_costs', label: 'Ver precios de compra y ganancias', desc: 'Información privada de cuánto gana la tienda' }
         ];
 
@@ -360,36 +361,36 @@
                 label: 'Dueña (Admin)',
                 badge: 'bg-emerald-100 text-emerald-800',
                 perms: {
-                    pos_sell: true, quick_sale: true, manage_fiados: true, restock: true,
-                    edit_products: true, delete_products: true, view_reports: true,
-                    void_sales: true, view_costs: true, manage_team: true, manage_backups: true
+                    pos_sell: true, quick_sale: true, edit_sales: true, void_sales: true,
+                    manage_fiados: true, restock: true, edit_products: true, delete_products: true,
+                    view_reports: true, view_costs: true, manage_team: true, manage_backups: true
                 }
             },
             cajero: {
                 label: 'Cajero Básico',
                 badge: 'bg-blue-100 text-blue-800',
                 perms: {
-                    pos_sell: true, quick_sale: true, manage_fiados: true, restock: false,
-                    edit_products: false, delete_products: false, view_reports: false,
-                    void_sales: false, view_costs: false, manage_team: false, manage_backups: false
+                    pos_sell: true, quick_sale: true, edit_sales: true, void_sales: true,
+                    manage_fiados: true, restock: false, edit_products: false, delete_products: false,
+                    view_reports: false, view_costs: false, manage_team: false, manage_backups: false
                 }
             },
             confianza: {
                 label: 'De Confianza',
                 badge: 'bg-indigo-100 text-indigo-800',
                 perms: {
-                    pos_sell: true, quick_sale: true, manage_fiados: true, restock: true,
-                    edit_products: true, delete_products: false, view_reports: true,
-                    void_sales: false, view_costs: false, manage_team: false, manage_backups: false
+                    pos_sell: true, quick_sale: true, edit_sales: true, void_sales: true,
+                    manage_fiados: true, restock: true, edit_products: true, delete_products: false,
+                    view_reports: true, view_costs: false, manage_team: false, manage_backups: false
                 }
             },
             almacenero: {
                 label: 'Solo Inventario',
                 badge: 'bg-purple-100 text-purple-800',
                 perms: {
-                    pos_sell: false, quick_sale: false, manage_fiados: false, restock: true,
-                    edit_products: false, delete_products: false, view_reports: false,
-                    void_sales: false, view_costs: false, manage_team: false, manage_backups: false
+                    pos_sell: false, quick_sale: false, edit_sales: false, void_sales: false,
+                    manage_fiados: false, restock: true, edit_products: false, delete_products: false,
+                    view_reports: false, view_costs: false, manage_team: false, manage_backups: false
                 }
             }
         };
@@ -650,7 +651,7 @@
                 initialCustomers.forEach(c => batch.set(doc(state.db, 'tb_customers', c.id), c));
 
                 const initialSnapshot = {
-                    version: '3.2-prod-bolivia',
+                    version: '3.3-prod-bolivia',
                     exportedAt: now,
                     googleAccount: email,
                     settings: settingsDoc,
@@ -707,7 +708,7 @@
                 console.error(err);
                 const host = window.location.hostname;
                 if (!host || window.location.protocol === 'file:' || err.code === 'auth/operation-not-supported-in-this-environment') {
-                    showAuthError(`<b>No se puede iniciar sesión con Google aquí:</b> Estás abriendo la app desde la <b>vista previa</b> o con doble clic en tu PC (<code>file://</code>). Súbela primero a <b>Netlify Drop</b> y ábrela desde tu enlace <code>https://...netlify.app</code>.`);
+                    showAuthError(`<b>No se puede iniciar sesión con Google aquí:</b> Estás abriendo la app desde la <b>vista previa</b> o con doble clic en tu PC (<code>file://</code>). Súbela primero a <b>Vercel / Netlify</b> y ábrela desde tu enlace <code>https://...</code>.`);
                 } else if (err.code === 'auth/unauthorized-domain') {
                     showAuthError(`<b>Dominio no autorizado:</b> Entra a Firebase → Authentication → Configuración → <b>Dominios autorizados</b> y agrega <code>${escapeHtml(host)}</code>.`);
                 } else if (err.code === 'auth/popup-blocked') {
@@ -842,16 +843,25 @@
         }
 
         // =========================================================================
-        // 5. MOTOR DE ROLES Y PERMISOS
-        // =========================================================================
-        function isPrimaryOwner() {
-            return Boolean(state.currentUser && (state.currentUser.isPrimaryOwner || state.currentUser.role === 'admin'));
+        // Evalúa permisos (con retrocompatibilidad para cajeros ya registrados antes de habilitar edición/eliminación)
+        function userHasPerm(userObj, permKey) {
+            if (!userObj || !userObj.active) return false;
+            if (userObj.isPrimaryOwner || userObj.role === 'admin') return true;
+            const perms = userObj.perms || {};
+            if (permKey === 'edit_sales') {
+                if (perms.edit_sales !== undefined) return Boolean(perms.edit_sales);
+                return Boolean(perms.pos_sell || perms.void_sales);
+            }
+            if (permKey === 'void_sales') {
+                if (perms.void_sales === true) return true;
+                if ((userObj.role === 'cajero' || userObj.role === 'confianza') && perms.pos_sell) return true;
+                return false;
+            }
+            return Boolean(perms[permKey]);
         }
 
         function hasPerm(permKey) {
-            if (!state.currentUser || !state.currentUser.active) return false;
-            if (isPrimaryOwner()) return true;
-            return Boolean(state.currentUser.perms && state.currentUser.perms[permKey]);
+            return userHasPerm(state.currentUser, permKey);
         }
 
         function getAllowedViews() {
@@ -1042,22 +1052,33 @@
         // =========================================================================
         function renderPOSView(container) {
             const canQuickSale = hasPerm('quick_sale');
+            const canEditOrVoid = hasPerm('edit_sales') || hasPerm('void_sales');
 
             container.innerHTML = `
                 <div class="flex flex-col lg:flex-row gap-6 animate-fade-in">
                     <div class="flex-1 min-w-0">
-                        <div class="flex items-center justify-between gap-2 mb-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
                             <div>
                                 <h2 class="text-xl font-extrabold text-slate-900">Mostrador de Ventas</h2>
                                 <p class="text-xs text-slate-500">Toca un producto para sumarlo a la cuenta</p>
                             </div>
-                            ${canQuickSale ? `
-                                <button onclick="app.openQuickSaleModal()"
-                                    class="px-3.5 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white font-bold text-xs shadow-md shadow-amber-200 flex items-center gap-1.5 shrink-0 transition">
-                                    <i class="fa-solid fa-bolt"></i>
-                                    <span>Venta Rápida Bs.</span>
-                                </button>
-                            ` : ''}
+                            <div class="flex items-center gap-2 shrink-0">
+                                ${canEditOrVoid ? `
+                                    <button onclick="app.openRecentSalesModal()"
+                                        class="px-3 py-2.5 rounded-2xl bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-700 border border-blue-200 font-bold text-xs flex items-center gap-1.5 transition"
+                                        title="Ver y corregir tus ventas de hoy">
+                                        <i class="fa-solid fa-clock-rotate-left"></i>
+                                        <span>Ventas Hoy</span>
+                                    </button>
+                                ` : ''}
+                                ${canQuickSale ? `
+                                    <button onclick="app.openQuickSaleModal()"
+                                        class="px-3.5 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white font-bold text-xs shadow-md shadow-amber-200 flex items-center gap-1.5 transition">
+                                        <i class="fa-solid fa-bolt"></i>
+                                        <span>Venta Rápida Bs.</span>
+                                    </button>
+                                ` : ''}
+                            </div>
                         </div>
 
                         <div class="flex gap-2 mb-3">
@@ -1106,6 +1127,81 @@
 
             updatePosGrid();
             updatePosCartPanels();
+        }
+
+        // Modal rápido de "Ventas de Hoy" accesible desde el Mostrador para Cajeros y Dueña
+        function openRecentSalesModal() {
+            const canEdit = hasPerm('edit_sales');
+            const canDelete = hasPerm('void_sales');
+            if (!canEdit && !canDelete) return showToast('No tienes permiso para modificar ventas', 'error');
+
+            const canSeeAll = isPrimaryOwner() || hasPerm('view_reports');
+            const now = new Date();
+            const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+            const myEmail = (state.currentUser?.email || '').toLowerCase();
+
+            const todaySales = state.sales.filter(s => {
+                if (s.status === 'voided' || (s.createdAt || 0) < startOfToday) return false;
+                if (canSeeAll) return true;
+                return (s.sellerEmail || '').toLowerCase() === myEmail;
+            });
+
+            openModal(`
+                <div class="p-6 space-y-4">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <h3 class="text-lg font-extrabold text-slate-900">${canSeeAll ? 'Ventas de Hoy' : 'Mis Ventas de Hoy'}</h3>
+                            <p class="text-xs text-slate-500">Toca <b>Editar</b> o el botón rojo para corregir o eliminar una venta de hoy</p>
+                        </div>
+                        <button onclick="app.closeModal()" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button>
+                    </div>
+
+                    <div class="space-y-2.5 max-h-[60vh] overflow-y-auto pr-1">
+                        ${todaySales.length === 0 ? `
+                            <div class="py-10 text-center text-slate-400">
+                                <i class="fa-solid fa-receipt text-4xl mb-2 opacity-35"></i>
+                                <p class="text-xs font-bold text-slate-500">Aún no registraste ventas hoy</p>
+                            </div>
+                        ` : todaySales.map(s => `
+                            <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                        <span class="text-sm font-extrabold text-slate-900">${formatBs(s.total)}</span>
+                                        <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase ${s.paymentMethod === 'efectivo' ? 'bg-emerald-100 text-emerald-700' : s.paymentMethod === 'qr' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-800'}">${s.paymentMethod}</span>
+                                        ${s.editedAt ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-700">Editada</span>' : ''}
+                                    </div>
+                                    <p class="text-[11px] text-slate-600 truncate mt-0.5">${(s.items || []).map(i => `${i.qty}x ${i.name}`).join(', ')}</p>
+                                    <p class="text-[10px] text-slate-400">${formatDateTime(s.createdAt)}${canSeeAll ? ` • ${escapeHtml(s.sellerName)}` : ''}${s.paymentMethod === 'fiado' && s.customerName ? ` • ${escapeHtml(s.customerName)}` : ''}</p>
+                                </div>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <button onclick="app.reopenReceipt('${s.id}')" class="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs" title="Ver recibo / WhatsApp">
+                                        <i class="fa-solid fa-receipt"></i>
+                                    </button>
+                                    ${canEdit ? `
+                                        <button onclick="app.openEditSaleModal('${s.id}')" class="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1">
+                                            <i class="fa-solid fa-pen"></i><span>Editar</span>
+                                        </button>
+                                    ` : ''}
+                                    ${canDelete ? `
+                                        <button onclick="app.deleteSale('${s.id}', true)" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="Eliminar venta">
+                                            <i class="fa-solid fa-trash"></i>
+                                        </button>
+                                    ` : ''}
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+
+                    <button onclick="app.closeModal()" class="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+                        Cerrar
+                    </button>
+                </div>
+            `);
+        }
+
+        function reopenReceipt(saleId) {
+            const s = state.sales.find(x => x.id === saleId);
+            if (s) showReceiptModal(s);
         }
 
         function updatePosGrid() {
@@ -1462,6 +1558,9 @@
 
         function showReceiptModal(sale) {
             const payLabel = sale.paymentMethod === 'efectivo' ? 'Efectivo' : sale.paymentMethod === 'qr' ? 'QR Simple' : 'Fiado';
+            const canEditSale = hasPerm('edit_sales');
+            const canDeleteSale = hasPerm('void_sales');
+
             const text = [
                 `*${state.settings.storeName}*`,
                 `${state.settings.address}`,
@@ -1507,14 +1606,18 @@
                             Listo
                         </button>
                     </div>
-                    ${hasPerm('void_sales') ? `
-                        <div class="grid grid-cols-2 gap-2 mt-3">
-                            <button onclick="app.openEditSaleModal('${sale.id}', true)" class="py-2.5 rounded-xl text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 transition">
-                                <i class="fa-solid fa-pen mr-1"></i> Editar venta
-                            </button>
-                            <button onclick="app.deleteSale('${sale.id}', true)" class="py-2.5 rounded-xl text-xs font-bold text-red-500 bg-red-50 hover:bg-red-100 transition">
-                                <i class="fa-solid fa-trash mr-1"></i> Eliminar venta
-                            </button>
+                    ${(canEditSale || canDeleteSale) ? `
+                        <div class="grid ${canEditSale && canDeleteSale ? 'grid-cols-2' : 'grid-cols-1'} gap-2 mt-3">
+                            ${canEditSale ? `
+                                <button onclick="app.openEditSaleModal('${sale.id}')" class="py-2.5 rounded-xl text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 transition">
+                                    <i class="fa-solid fa-pen mr-1"></i> Editar esta venta
+                                </button>
+                            ` : ''}
+                            ${canDeleteSale ? `
+                                <button onclick="app.deleteSale('${sale.id}', true)" class="py-2.5 rounded-xl text-xs font-bold text-red-500 bg-red-50 hover:bg-red-100 transition">
+                                    <i class="fa-solid fa-trash mr-1"></i> Eliminar venta
+                                </button>
+                            ` : ''}
                         </div>
                     ` : ''}
                 </div>
@@ -2041,7 +2144,8 @@
         // =========================================================================
         function renderReportsView(container) {
             const canSeeCosts = hasPerm('view_costs');
-            const canVoid = hasPerm('void_sales');
+            const canEditSale = hasPerm('edit_sales');
+            const canDeleteSale = hasPerm('void_sales');
             const owner = isPrimaryOwner();
 
             const now = new Date();
@@ -2176,19 +2280,23 @@
                                             <div class="flex items-center gap-1.5 flex-wrap">
                                                 <span class="text-sm font-extrabold text-slate-900">${formatBs(s.total)}</span>
                                                 <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase ${s.paymentMethod === 'efectivo' ? 'bg-emerald-100 text-emerald-700' : s.paymentMethod === 'qr' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-800'}">${s.paymentMethod}</span>
-                                                ${s.editedAt ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-700">Editada</span>' : ''}
+                                                ${s.editedAt ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-700" title="Editada por ${escapeHtml(s.editedBy || '')}">Editada${s.editedBy ? ` (${escapeHtml(s.editedBy.split(' ')[0])})` : ''}</span>` : ''}
                                             </div>
                                             <p class="text-[11px] text-slate-600 truncate mt-0.5">${s.items.map(i => `${i.qty}x ${i.name}`).join(', ')}</p>
                                             <p class="text-[10px] text-slate-400">${formatDateTime(s.createdAt)} • ${escapeHtml(s.sellerName)}${s.paymentMethod === 'fiado' && s.customerName ? ` • ${escapeHtml(s.customerName)}` : ''}</p>
                                         </div>
-                                        ${canVoid ? `
+                                        ${(canEditSale || canDeleteSale) ? `
                                             <div class="flex items-center gap-1.5 shrink-0">
-                                                <button onclick="app.openEditSaleModal('${s.id}')" class="px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-600 text-xs font-bold flex items-center gap-1" title="Editar productos, precios o pago de esta venta">
-                                                    <i class="fa-solid fa-pen"></i><span class="hidden sm:inline">Editar</span>
-                                                </button>
-                                                <button onclick="app.deleteSale('${s.id}')" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold" title="Eliminar venta, devolver stock y actualizar caja">
-                                                    <i class="fa-solid fa-trash"></i>
-                                                </button>
+                                                ${canEditSale ? `
+                                                    <button onclick="app.openEditSaleModal('${s.id}')" class="px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-600 text-xs font-bold flex items-center gap-1" title="Editar productos, precios o pago de esta venta">
+                                                        <i class="fa-solid fa-pen"></i><span class="hidden sm:inline">Editar</span>
+                                                    </button>
+                                                ` : ''}
+                                                ${canDeleteSale ? `
+                                                    <button onclick="app.deleteSale('${s.id}')" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold" title="Eliminar venta, devolver stock y actualizar caja">
+                                                        <i class="fa-solid fa-trash"></i>
+                                                    </button>
+                                                ` : ''}
                                             </div>
                                         ` : ''}
                                     </div>
@@ -2289,7 +2397,7 @@
         function exportSalesCsv() {
             const validSales = state.sales.filter(s => s.status !== 'voided');
             if (validSales.length === 0) return showToast('No hay ventas para exportar', 'info');
-            const headers = ['Fecha', 'Vendedor', 'Metodo Pago', 'Cliente', 'Detalle', 'Total (Bs)', 'Ganancia (Bs)'];
+            const headers = ['Fecha', 'Vendedor', 'Metodo Pago', 'Cliente', 'Detalle', 'Total (Bs)', 'Ganancia (Bs)', 'Editada Por'];
             const rows = validSales.map(s => [
                 formatDateTime(s.createdAt),
                 s.sellerName || '',
@@ -2297,7 +2405,8 @@
                 s.customerName || 'Cliente al paso',
                 (s.items || []).map(i => `${i.qty}x ${i.name}`).join(' | '),
                 (s.total || 0).toFixed(2),
-                (s.profit || 0).toFixed(2)
+                (s.profit || 0).toFixed(2),
+                s.editedBy || ''
             ]);
             const csv = '\uFEFF' + [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
             const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -2316,7 +2425,7 @@
         // EDITAR VENTA (Recalcula Stock, Caja, Ganancias y Fiados automáticamente)
         // -------------------------------------------------------------------------
         function openEditSaleModal(saleId) {
-            if (!hasPerm('void_sales')) return showToast('No tienes permiso para editar ventas', 'error');
+            if (!hasPerm('edit_sales')) return showToast('No tienes permiso para editar ventas', 'error');
             const s = state.sales.find(x => x.id === saleId);
             if (!s) return showToast('Venta no encontrada', 'error');
 
@@ -2349,7 +2458,7 @@
 
                     <div class="p-3 rounded-2xl bg-blue-50 border border-blue-200/80 text-[11px] text-blue-900">
                         <i class="fa-solid fa-rotate mr-1"></i>
-                        Al guardar, el <b>stock</b>, tu <b>caja</b> y los <b>fiados</b> se ajustarán automáticamente con la diferencia.
+                        Al guardar, el <b>stock</b>, la <b>caja</b> y los <b>fiados</b> se ajustarán automáticamente con la diferencia.
                     </div>
 
                     <div id="edit-sale-items-list" class="space-y-2.5 max-h-60 overflow-y-auto pr-1"></div>
@@ -2418,7 +2527,7 @@
             if (!box || !draft) return;
 
             if (draft.items.length === 0) {
-                box.innerHTML = `<div class="p-4 rounded-xl bg-red-50 border border-red-200 text-center text-xs text-red-700 font-bold">La venta quedó vacía. Agrega un producto o usa "Eliminar" si deseas borrarla.</div>`;
+                box.innerHTML = `<div class="p-4 rounded-xl bg-red-50 border border-red-200 text-center text-xs text-red-700 font-bold">La venta quedó vacía. Agrega al menos un producto para guardar.</div>`;
                 updateEditSaleTotalDisplay();
                 return;
             }
@@ -2528,7 +2637,7 @@
 
         async function saveEditedSale(e) {
             e.preventDefault();
-            if (!hasPerm('void_sales')) return showToast('No tienes permiso para editar ventas', 'error');
+            if (!hasPerm('edit_sales')) return showToast('No tienes permiso para editar ventas', 'error');
             const draft = state.editingSaleDraft;
             if (!draft) return;
 
@@ -2537,7 +2646,7 @@
 
             const validItems = draft.items.filter(it => (Number(it.qty) || 0) > 0);
             if (validItems.length === 0) {
-                return showToast('Agrega al menos 1 producto (o elimina la venta)', 'warning');
+                return showToast('Agrega al menos 1 producto para guardar', 'warning');
             }
 
             const newMethod = document.getElementById('edit-sale-pay').value;
@@ -2692,7 +2801,7 @@
             }
         }
 
-        async function deleteSale(saleId, fromReceipt = false) {
+        async function deleteSale(saleId, fromModal = false) {
             if (!hasPerm('void_sales')) return showToast('No tienes permiso para eliminar ventas', 'error');
             const s = state.sales.find(x => x.id === saleId);
             if (!s) return showToast('Esta venta ya fue eliminada', 'info');
@@ -2746,7 +2855,7 @@
                 }
 
                 await runWrite(batch.commit());
-                if (fromReceipt) closeModal();
+                if (fromModal) closeModal();
                 showToast('Venta eliminada. Stock, caja y fiados actualizados', 'success');
             } catch (err) {
                 console.error('Error al eliminar venta:', err);
@@ -2784,7 +2893,7 @@
                         ${state.users.map(u => {
                             const owner = Boolean(u.isPrimaryOwner);
                             const preset = ROLE_PRESETS[u.role] || { label: 'Permisos a medida', badge: 'bg-amber-100 text-amber-800' };
-                            const activePerms = PERMISSIONS_CATALOG.filter(p => owner || (u.perms && u.perms[p.key]));
+                            const activePerms = PERMISSIONS_CATALOG.filter(p => userHasPerm(u, p.key));
                             return `
                                 <div class="bg-white rounded-2xl p-4 border ${owner ? 'border-emerald-300 bg-emerald-50/20' : u.active ? 'border-slate-200' : 'border-red-200 bg-red-50/20'}">
                                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2835,7 +2944,6 @@
             if (!isPrimaryOwner()) return showToast('Solo la dueña puede cambiar permisos', 'error');
             const u = userId ? state.users.find(x => x.id === userId) : null;
             const currentRole = u ? u.role : 'cajero';
-            const currentPerms = u ? (u.perms || {}) : { ...ROLE_PRESETS.cajero.perms };
 
             openModal(`
                 <form onsubmit="app.saveUserRoleForm(event)" class="p-6 space-y-4">
@@ -2870,7 +2978,7 @@
 
                     <div id="modal-perms-box" class="space-y-2 max-h-64 overflow-y-auto pr-1">
                         ${PERMISSIONS_CATALOG.map(p => {
-                            const checked = Boolean(currentPerms[p.key]);
+                            const checked = u ? userHasPerm({ ...u, active: true }, p.key) : Boolean(ROLE_PRESETS.cajero.perms[p.key]);
                             return `
                                 <label class="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200/80 cursor-pointer">
                                     <div class="min-w-0">
@@ -3087,7 +3195,7 @@
 
         function buildBackupPayload() {
             return {
-                version: '3.2-prod-bolivia',
+                version: '3.3-prod-bolivia',
                 exportedAt: Date.now(),
                 googleAccount: state.currentUser.email,
                 settings: state.settings,
@@ -3399,7 +3507,8 @@
             setInvFilter: (f) => { state.invFilter = f; renderCurrentView(); },
             setReportPeriod: (p) => { state.reportPeriod = p; renderCurrentView(); },
             scanInPOS, scanForProductCode, closeBarcodeScanner,
-            addToCart, updateCartQty, openCartQtyModal, closeQtyModal, setCartQtyDirect, clearCart, openQuickSaleModal, addQuickSaleToCart,
+            addToCart, updateCartQty, openCartQtyModal, closeQtyModal, setCartQtyDirect, clearCart,
+            openQuickSaleModal, addQuickSaleToCart, openRecentSalesModal, reopenReceipt,
             openCheckoutModal, selectPayMethod, calcChange, setBillAmount, confirmSale,
             openProductModal, toggleProdStockControl, saveProductForm, openRestockModal, saveRestockForm, deleteProduct,
             openCustomerModal, saveCustomerForm, deleteCustomer, openPayDebtModal, savePayDebtForm, openCustomerHistoryModal,
