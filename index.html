@@ -37,13 +37,13 @@
             width: 100%;
         }
         .no-scrollbar::-webkit-scrollbar { display: none; }
-        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
         @keyframes fadeIn {
             from { opacity: 0; transform: translateY(6px); }
             to { opacity: 1; transform: translateY(0); }
         }
         .animate-fade-in { animation: fadeIn 0.18s ease-out forwards; }
-        .safe-bottom { padding-bottom: calc(6.5rem + env(safe-area-inset-bottom)); }
+        .safe-bottom { padding-bottom: calc(9.2rem + env(safe-area-inset-bottom)); }
         /* Interruptor estilo móvil (Toggle Switch) */
         .switch-input:checked + .switch-track { background-color: #059669; }
         .switch-input:checked + .switch-track .switch-thumb { transform: translateX(20px); }
@@ -190,8 +190,8 @@
     <!-- Estructura Principal de la App -->
     <div id="app-shell" class="hidden min-h-screen flex flex-col md:flex-row pt-1">
         <!-- Barra Lateral Escritorio -->
-        <aside class="hidden md:flex md:flex-col md:w-64 lg:w-72 bg-white border-r border-slate-200 fixed top-1 bottom-0 left-0 z-30">
-            <div class="p-5 border-b border-slate-100">
+        <aside class="hidden md:flex md:flex-col md:w-56 xl:w-64 bg-white border-r border-slate-200 fixed top-1 bottom-0 left-0 z-30">
+            <div class="p-4 xl:p-5 border-b border-slate-100">
                 <div class="flex items-center gap-3">
                     <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center text-xl shadow-sm shadow-emerald-200 shrink-0">
                         <i class="fa-solid fa-store"></i>
@@ -234,9 +234,9 @@
         </aside>
 
         <!-- Contenido Principal -->
-        <div class="flex-1 md:ml-64 lg:ml-72 flex flex-col min-h-screen">
+        <div class="flex-1 min-w-0 md:ml-56 xl:ml-64 flex flex-col min-h-screen">
             <!-- Encabezado Móvil -->
-            <header class="md:hidden sticky top-1 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2">
+            <header class="md:hidden sticky top-1 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2.5 min-w-0">
                     <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center text-lg shrink-0 shadow-sm">
                         <i class="fa-solid fa-store"></i>
@@ -279,8 +279,17 @@
             </div>
 
             <!-- Área Dinámica de Pantallas -->
-            <main id="main-content" class="flex-1 p-4 md:p-6 lg:p-8 max-w-7xl w-full mx-auto safe-bottom md:pb-8"></main>
+            <main id="main-content" class="flex-1 p-3.5 sm:p-5 lg:p-6 max-w-[1440px] w-full mx-auto safe-bottom md:pb-8"></main>
         </div>
+
+        <!-- Barra Inferior Móvil -->
+        <nav id="mobile-nav" class="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200 z-30 px-1 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] flex items-center justify-around gap-0.5 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"></nav>
+    </div>
+
+    <!-- Modal Universal -->
+    <div id="modal-backdrop" class="hidden fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[75] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
+        <div id="modal-container" class="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto pb-[env(safe-area-inset-bottom)] animate-fade-in"></div>
+    </div>
 
         <!-- Barra Inferior Móvil -->
         <nav id="mobile-nav" class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-30 px-1.5 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom))] flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"></nav>
@@ -1463,11 +1472,11 @@
                 const active = state.activeView === v.id;
                 return `
                     <button onclick="app.navigate('${v.id}')"
-                        class="flex flex-col items-center justify-center py-1.5 px-2 rounded-xl min-w-[54px] transition ${
+                        class="flex-1 min-w-0 flex flex-col items-center justify-center py-1.5 px-1 rounded-xl transition ${
                             active ? 'text-emerald-700 bg-emerald-50' : 'text-slate-500'
                         }">
-                        <i class="fa-solid ${v.icon} text-lg mb-0.5"></i>
-                        <span class="text-[10px] font-bold leading-none">${v.label}</span>
+                        <i class="fa-solid ${v.icon} text-base sm:text-lg mb-0.5"></i>
+                        <span class="text-[10px] font-bold leading-none truncate max-w-full">${v.label}</span>
                     </button>
                 `;
             }).join('');
@@ -1508,17 +1517,17 @@
             const canEditOrVoid = hasPerm('edit_sales') || hasPerm('void_sales');
 
             container.innerHTML = `
-                <div class="flex flex-col lg:flex-row gap-6 animate-fade-in">
+                <div class="flex flex-col lg:flex-row gap-5 xl:gap-6 animate-fade-in">
                     <div class="flex-1 min-w-0">
-                        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-4">
                             <div>
-                                <h2 class="text-xl font-extrabold text-slate-900">Mostrador de Ventas</h2>
+                                <h2 class="text-lg sm:text-xl font-extrabold text-slate-900">Mostrador de Ventas</h2>
                                 <p class="text-xs text-slate-500">Toca un producto para sumarlo a la cuenta</p>
                             </div>
                             <div class="flex items-center gap-2 shrink-0">
                                 ${canEditOrVoid ? `
                                     <button onclick="app.openRecentSalesModal()"
-                                        class="px-3 py-2.5 rounded-2xl bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-700 border border-blue-200 font-bold text-xs flex items-center gap-1.5 transition"
+                                        class="flex-1 sm:flex-none justify-center px-3 py-2.5 rounded-2xl bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-700 border border-blue-200 font-bold text-xs flex items-center gap-1.5 transition"
                                         title="Ver y corregir tus ventas de hoy">
                                         <i class="fa-solid fa-clock-rotate-left"></i>
                                         <span>Ventas Hoy</span>
@@ -1526,7 +1535,7 @@
                                 ` : ''}
                                 ${canQuickSale ? `
                                     <button onclick="app.openQuickSaleModal()"
-                                        class="px-3.5 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white font-bold text-xs shadow-md shadow-amber-200 flex items-center gap-1.5 transition">
+                                        class="flex-1 sm:flex-none justify-center px-3.5 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white font-bold text-xs shadow-md shadow-amber-200 flex items-center gap-1.5 transition">
                                         <i class="fa-solid fa-bolt"></i>
                                         <span>Venta Rápida Bs.</span>
                                     </button>
@@ -1570,8 +1579,8 @@
                         <div id="pos-products-grid"></div>
                     </div>
 
-                    <div class="hidden lg:flex lg:flex-col lg:w-96 shrink-0">
-                        <div id="pos-desktop-cart" class="bg-white rounded-3xl border border-slate-200 shadow-sm sticky top-6 overflow-hidden flex flex-col max-h-[calc(100vh-3rem)]"></div>
+                    <div class="hidden lg:flex lg:flex-col lg:w-80 xl:w-[360px] 2xl:w-96 shrink-0">
+                        <div id="pos-desktop-cart" class="bg-white rounded-3xl border border-slate-200 shadow-sm sticky top-5 overflow-hidden flex flex-col max-h-[calc(100vh-2.5rem)]"></div>
                     </div>
                 </div>
 
@@ -1680,7 +1689,7 @@
             }
 
             grid.innerHTML = `
-                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-3.5">
                     ${filtered.map(p => {
                         const inCart = state.cart.find(c => c.id === p.id);
                         const noStock = Boolean(p.noStockControl);
@@ -1689,28 +1698,28 @@
                         const hasPhoto = Boolean(p.photo);
                         return `
                             <button onclick="app.addToCart('${p.id}')" ${outOfStock ? 'disabled' : ''}
-                                class="relative bg-white rounded-2xl p-3 border-2 text-left transition flex flex-col justify-between min-h-[126px] ${
+                                class="group relative bg-white rounded-2xl p-2.5 sm:p-3 border-2 text-left transition flex flex-col justify-between min-h-[126px] ${
                                     outOfStock
                                         ? 'opacity-50 border-slate-100 cursor-not-allowed'
                                         : inCart
                                             ? 'border-emerald-500 bg-emerald-50/30 shadow-sm'
-                                            : 'border-slate-200/80 hover:border-emerald-400 active:scale-[0.97]'
+                                            : 'border-slate-200/80 hover:border-emerald-400 active:scale-[0.98]'
                                 }">
-                                ${inCart ? `<span class="absolute -top-2.5 -right-2.5 z-10 w-8 h-8 rounded-full bg-emerald-600 text-white text-sm font-extrabold flex items-center justify-center shadow-md">${inCart.qty}</span>` : ''}
-                                <div>
+                                ${inCart ? `<span class="absolute -top-2 -right-2 z-10 w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-emerald-600 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center shadow-md">${inCart.qty}</span>` : ''}
+                                <div class="w-full">
                                     ${hasPhoto ? `
-                                        <div class="w-full h-24 sm:h-28 rounded-xl overflow-hidden bg-slate-100 mb-2 border border-slate-100">
+                                        <div class="w-full aspect-[4/3] rounded-xl overflow-hidden bg-slate-50 mb-2 border border-slate-100/90 flex items-center justify-center p-1.5">
                                             <img src="${escapeHtml(p.photo)}" alt="${escapeHtml(p.name)}" loading="lazy"
                                                 onerror="this.parentElement.classList.add('hidden')"
-                                                class="w-full h-full object-cover">
+                                                class="w-full h-full object-contain rounded-lg transition-transform duration-200 group-hover:scale-105">
                                         </div>
                                     ` : ''}
-                                    <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${escapeHtml(p.category)}</span>
-                                    <h3 class="font-bold text-slate-900 text-sm leading-snug mt-0.5 line-clamp-2">${escapeHtml(p.name)}</h3>
+                                    <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">${escapeHtml(p.category)}</span>
+                                    <h3 class="font-bold text-slate-900 text-xs sm:text-sm leading-snug mt-0.5 line-clamp-2">${escapeHtml(p.name)}</h3>
                                 </div>
-                                <div class="mt-2.5 flex items-end justify-between gap-1">
-                                    <span class="text-lg font-extrabold text-emerald-700">${formatBs(p.price)}</span>
-                                    <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                                <div class="mt-2.5 pt-1 flex items-end justify-between gap-1.5 flex-wrap">
+                                    <span class="text-base sm:text-lg font-extrabold text-emerald-700 leading-none">${formatBs(p.price)}</span>
+                                    <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 ${
                                         noStock ? 'bg-teal-50 text-teal-700' : outOfStock ? 'bg-red-100 text-red-700' : lowStock ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
                                     }">
                                         ${noStock ? '<i class="fa-solid fa-infinity mr-0.5"></i> Libre' : outOfStock ? 'Agotado' : `${p.stock} ${escapeHtml(p.unit || 'u.')}`}
@@ -1757,14 +1766,14 @@
             const mobileBar = document.getElementById('pos-mobile-cart-bar');
             if (mobileBar) {
                 mobileBar.innerHTML = state.cart.length > 0 ? `
-                    <div class="lg:hidden fixed bottom-[74px] left-3 right-3 z-20 animate-fade-in">
+                    <div class="lg:hidden fixed bottom-[calc(4.6rem+env(safe-area-inset-bottom))] left-3 right-3 md:left-60 z-20 animate-fade-in">
                         <button onclick="app.openCheckoutModal()"
-                            class="w-full py-4 px-5 rounded-2xl bg-emerald-600 active:bg-emerald-700 text-white shadow-xl shadow-emerald-600/35 flex items-center justify-between font-extrabold">
+                            class="w-full py-3.5 sm:py-4 px-4 sm:px-5 rounded-2xl bg-emerald-600 active:bg-emerald-700 text-white shadow-xl shadow-emerald-600/35 flex items-center justify-between font-extrabold">
                             <div class="flex items-center gap-2.5">
                                 <span class="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center text-sm">${cartCount}</span>
-                                <span class="text-base">Cobrar Cuenta</span>
+                                <span class="text-sm sm:text-base">Cobrar Cuenta</span>
                             </div>
-                            <span class="text-xl">${formatBs(cartTotal)}</span>
+                            <span class="text-lg sm:text-xl">${formatBs(cartTotal)}</span>
                         </button>
                     </div>
                 ` : '';
@@ -2177,15 +2186,15 @@
                 const margin = p.cost > 0 ? (((p.price - p.cost) / p.cost) * 100).toFixed(0) : 0;
 
                 return `
-                    <div class="bg-white rounded-2xl p-4 border ${exp?.type === 'expired' ? 'border-red-300' : isLow ? 'border-amber-300' : 'border-slate-200'} flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="bg-white rounded-2xl p-3.5 sm:p-4 border ${exp?.type === 'expired' ? 'border-red-300' : isLow ? 'border-amber-300' : 'border-slate-200'} flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div class="flex items-center gap-3 min-w-0 flex-1">
                             <button type="button" ${canEdit ? `onclick="app.openProductModal('${p.id}')"` : 'disabled'}
-                                class="w-14 h-14 rounded-xl overflow-hidden bg-slate-100 border border-slate-200/80 flex items-center justify-center shrink-0 ${canEdit ? 'hover:border-emerald-400 active:scale-95 transition' : ''}"
+                                class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden bg-slate-50 border border-slate-200/80 p-1 flex items-center justify-center shrink-0 ${canEdit ? 'hover:border-emerald-400 active:scale-95 transition' : ''}"
                                 title="${canEdit ? 'Toca para cambiar o agregar foto' : ''}">
                                 ${p.photo ? `
                                     <img src="${escapeHtml(p.photo)}" alt="${escapeHtml(p.name)}" loading="lazy"
                                         onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden')"
-                                        class="w-full h-full object-cover">
+                                        class="w-full h-full object-contain rounded-xl">
                                     <i class="fa-solid fa-camera text-slate-400 text-base hidden"></i>
                                 ` : `
                                     <i class="fa-solid fa-camera text-slate-300 text-base"></i>
@@ -2212,9 +2221,9 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="flex items-center gap-2 shrink-0">
+                        <div class="flex items-center justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
                             ${canRestock && !noStock ? `
-                                <button onclick="app.openRestockModal('${p.id}')" class="px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold flex items-center gap-1.5">
+                                <button onclick="app.openRestockModal('${p.id}')" class="flex-1 sm:flex-none justify-center px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold flex items-center gap-1.5">
                                     <i class="fa-solid fa-plus"></i> Stock
                                 </button>
                             ` : ''}
@@ -2249,10 +2258,10 @@
                     <!-- Foto del Producto (Cámara, Galería o Enlace) -->
                     <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
                         <div class="flex items-center gap-3.5">
-                            <div class="w-20 h-20 rounded-2xl border-2 border-dashed border-slate-300 bg-white overflow-hidden flex items-center justify-center shrink-0">
+                            <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl border-2 border-dashed border-slate-300 bg-white p-1 overflow-hidden flex items-center justify-center shrink-0">
                                 <img id="prod-photo-preview" src="${state.productPhotoDraft ? escapeHtml(state.productPhotoDraft) : ''}" alt="Vista previa"
                                     onerror="app.clearProductPhoto(true)"
-                                    class="${state.productPhotoDraft ? '' : 'hidden'} w-full h-full object-cover">
+                                    class="${state.productPhotoDraft ? '' : 'hidden'} w-full h-full object-contain rounded-xl">
                                 <div id="prod-photo-placeholder" class="${state.productPhotoDraft ? 'hidden' : ''} text-center text-slate-400">
                                     <i class="fa-solid fa-camera text-xl block"></i>
                                     <span class="text-[9px] font-bold">Sin foto</span>
@@ -2274,7 +2283,7 @@
                                         <i class="fa-solid fa-trash"></i>
                                     </button>
                                 </div>
-                                <p id="prod-photo-status" class="text-[10px] text-slate-500">Se comprime sola para ahorrar datos y espacio.</p>
+                                <p id="prod-photo-status" class="text-[10px] text-slate-500">Se optimiza en alta nitidez sin recortar el producto.</p>
                             </div>
                         </div>
                         <input type="file" id="prod-photo-camera" accept="image/*" capture="environment" class="hidden" onchange="app.handleProductPhotoFile(event)">
@@ -2337,7 +2346,7 @@
                         </div>
                     </label>
 
-                    <div class="grid grid-cols-3 gap-2.5">
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                         <div id="prod-stock-group" class="${noStock ? 'hidden' : ''}">
                             <label class="block text-xs font-bold text-slate-600 mb-1">Stock *</label>
                             <input type="number" step="0.5" min="0" id="prod-stock" ${noStock ? '' : 'required'} value="${p ? p.stock : 0}"
@@ -2348,7 +2357,7 @@
                             <input type="number" step="1" min="0" id="prod-min" value="${p ? (p.minStock || 5) : 5}"
                                 class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none">
                         </div>
-                        <div class="${noStock ? 'col-span-3' : ''}" id="prod-unit-group">
+                        <div class="${noStock ? 'col-span-2 sm:col-span-3' : 'col-span-2 sm:col-span-1'}" id="prod-unit-group">
                             <label class="block text-xs font-bold text-slate-600 mb-1">Unidad</label>
                             <input type="text" id="prod-unit" value="${p ? escapeHtml(p.unit || 'u.') : 'u.'}" placeholder="u., kg"
                                 class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none">
@@ -2375,29 +2384,36 @@
             const stockInput = document.getElementById('prod-stock');
             if (stockGroup) stockGroup.classList.toggle('hidden', isNoStock);
             if (minGroup) minGroup.classList.toggle('hidden', isNoStock);
-            if (unitGroup) unitGroup.className = isNoStock ? 'col-span-3' : '';
+            if (unitGroup) unitGroup.className = isNoStock ? 'col-span-2 sm:col-span-3' : 'col-span-2 sm:col-span-1';
             if (stockInput) stockInput.required = !isNoStock;
         }
 
-        // Recorta al centro en cuadrado (200x200) y comprime la foto (~7 KB) para ahorrar megas en Firebase
+        // Escala proporcionalmente (sin recortar botellas ni etiquetas) hasta 380px en WebP liviano (~10 KB)
         function compressProductPhoto(file) {
             return new Promise((resolve, reject) => {
                 const objUrl = URL.createObjectURL(file);
                 const img = new Image();
                 img.onload = () => {
                     try {
-                        const target = 200;
-                        const side = Math.min(img.width, img.height);
-                        const sx = (img.width - side) / 2;
-                        const sy = (img.height - side) / 2;
+                        const maxSide = 380;
+                        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                        const w = Math.max(1, Math.round(img.width * scale));
+                        const h = Math.max(1, Math.round(img.height * scale));
                         const canvas = document.createElement('canvas');
-                        canvas.width = target;
-                        canvas.height = target;
+                        canvas.width = w;
+                        canvas.height = h;
                         const ctx = canvas.getContext('2d');
                         ctx.fillStyle = '#ffffff';
-                        ctx.fillRect(0, 0, target, target);
-                        ctx.drawImage(img, sx, sy, side, side, 0, 0, target, target);
-                        const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+                        ctx.fillRect(0, 0, w, h);
+                        ctx.imageSmoothingEnabled = true;
+                        ctx.imageSmoothingQuality = 'high';
+                        ctx.drawImage(img, 0, 0, w, h);
+
+                        // Usa WebP si el navegador lo soporta (mucho más nítido y liviano); si no, JPEG
+                        let dataUrl = canvas.toDataURL('image/webp', 0.78);
+                        if (!dataUrl.startsWith('data:image/webp')) {
+                            dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+                        }
                         URL.revokeObjectURL(objUrl);
                         resolve(dataUrl);
                     } catch (err) {
@@ -3768,7 +3784,7 @@
                             ` : ''}
                         </div>
 
-                        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 mt-4">
+                        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2.5 mt-4">
                             ${dbCollections.map(col => `
                                 <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/70 text-center">
                                     <i class="fa-solid ${col.icon} text-emerald-600 text-sm mb-1"></i>
