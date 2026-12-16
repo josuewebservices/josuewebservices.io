@@ -547,7 +547,7 @@
                 const settingsData = { id: 'main', ...settingsSnap.data() };
                 state.settings = { ...state.settings, ...settingsData };
 
-                const isOwner = (settingsData.ownerEmail || '').toLowerCase() === email;
+                const isOwner = (settingsData.ownerEmail || '').trim().toLowerCase() === email;
                 const userDocRef = doc(state.db, 'tb_users', email);
                 const userSnap = await getDoc(userDocRef);
 
@@ -592,7 +592,7 @@
             } catch (err) {
                 console.error('Error al verificar BD:', err);
                 if (err.code === 'permission-denied') {
-                    showAuthError(`<b>Faltan las Reglas de Seguridad en Firestore:</b> Ve a Firebase → Firestore Database → pestaña <b>Reglas</b>, pega las reglas de tu guía y presiona <b>Publicar</b>.`);
+                    showAuthError(`<b>Faltan las Reglas de Seguridad en Firestore:</b> Ve a Firebase → Firestore Database → pestaña <b>Reglas</b>, pega las reglas actualizadas de tu guía y presiona <b>Publicar</b>.`);
                 } else {
                     showAuthError(`No se pudo conectar con la base de datos (${escapeHtml(err.code || err.message)}).`);
                 }
@@ -651,7 +651,7 @@
                 initialCustomers.forEach(c => batch.set(doc(state.db, 'tb_customers', c.id), c));
 
                 const initialSnapshot = {
-                    version: '3.3-prod-bolivia',
+                    version: '3.4-prod-bolivia',
                     exportedAt: now,
                     googleAccount: email,
                     settings: settingsDoc,
@@ -843,6 +843,12 @@
         }
 
         // =========================================================================
+        // 5. PERMISOS Y ROLES
+        // =========================================================================
+        function isPrimaryOwner() {
+            return Boolean(state.currentUser && (state.currentUser.isPrimaryOwner || state.currentUser.role === 'admin'));
+        }
+
         // Evalúa permisos (con retrocompatibilidad para cajeros ya registrados antes de habilitar edición/eliminación)
         function userHasPerm(userObj, permKey) {
             if (!userObj || !userObj.active) return false;
@@ -3195,7 +3201,7 @@
 
         function buildBackupPayload() {
             return {
-                version: '3.3-prod-bolivia',
+                version: '3.4-prod-bolivia',
                 exportedAt: Date.now(),
                 googleAccount: state.currentUser.email,
                 settings: state.settings,
