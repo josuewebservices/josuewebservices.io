@@ -457,6 +457,7 @@
             currentUser: null,
             activeView: 'pos',
             isSavingSale: false,
+            isSavingEditSale: false,
             returnToCheckout: false,
             editingSaleDraft: null,
             productPhotoDraft: '',
@@ -575,6 +576,10 @@
                 onAuthStateChanged(state.auth, async (fbUser) => {
                     state.firebaseUser = fbUser;
                     if (fbUser) {
+                        if (!state.currentUser) {
+                            document.getElementById('auth-screen').classList.add('hidden');
+                            document.getElementById('loading-screen').classList.remove('hidden');
+                        }
                         setLoadingStatus('Verificando cuenta y permisos...');
                         startLoadingWatchdog();
                         try {
@@ -812,15 +817,33 @@
         }
 
         // Evita que la app se congele si se corta el internet durante una escritura
-        function runWrite(promise) {
+        function runWrite(promise, timeoutMs = 6000) {
             if (!navigator.onLine) {
                 promise.catch(err => console.warn('Sync pendiente:', err));
                 return Promise.resolve('offline');
             }
-            return Promise.race([
-                promise,
-                new Promise(resolve => setTimeout(() => resolve('pending'), 3500))
-            ]);
+            let resolvedByTimeout = false;
+            return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => {
+                    resolvedByTimeout = true;
+                    resolve('pending');
+                }, timeoutMs);
+                promise.then(
+                    (res) => {
+                        clearTimeout(timer);
+                        if (!resolvedByTimeout) resolve(res);
+                    },
+                    (err) => {
+                        clearTimeout(timer);
+                        if (!resolvedByTimeout) {
+                            reject(err);
+                        } else {
+                            console.error('Error diferido en escritura Firestore:', err);
+                            showToast(`Error al sincronizar con la nube (${err?.code || 'red'})`, 'error');
+                        }
+                    }
+                );
+            });
         }
 
         // Verifica si la base de datos ya fue creada o si es la primera vez
@@ -1354,6 +1377,7 @@
             if (typeof Html5Qrcode === 'undefined') {
                 return showToast('Cargando cámara... intenta en un segundo.', 'warning');
             }
+            if (state.scannerInstance) await closeBarcodeScanner();
             state.scannerCallback = onDetected;
             document.getElementById('scanner-backdrop').classList.remove('hidden');
             document.getElementById('scanner-hint').textContent = 'Apunta la cámara al código de barras del producto...';
@@ -1365,8 +1389,10 @@
                     { fps: 10, qrbox: { width: 250, height: 150 } },
                     (decodedText) => {
                         const cb = state.scannerCallback;
+                        if (!cb) return;
+                        state.scannerCallback = null;
                         closeBarcodeScanner();
-                        if (cb) cb(decodedText.trim());
+                        cb(decodedText.trim());
                     },
                     () => {}
                 );
@@ -1610,34 +1636,37 @@
                                 <i class="fa-solid fa-receipt text-4xl mb-2 opacity-35"></i>
                                 <p class="text-xs font-bold text-slate-500">Aún no hay ventas registradas hoy</p>
                             </div>
-                        ` : todaySales.map(s => `
+                        ` : todaySales.map(s => {
+                            const payMethod = s.paymentMethod || 'efectivo';
+                            const sid = escapeAttrJs(s.id);
+                            return `
                             <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
                                 <div class="min-w-0 flex-1">
                                     <div class="flex items-center gap-1.5 flex-wrap">
                                         <span class="text-sm font-extrabold text-slate-900">${formatBs(s.total)}</span>
-                                        <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase ${s.paymentMethod === 'efectivo' ? 'bg-emerald-100 text-emerald-700' : s.paymentMethod === 'qr' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-800'}">${s.paymentMethod}</span>
+                                        <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase ${payMethod === 'efectivo' ? 'bg-emerald-100 text-emerald-700' : payMethod === 'qr' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-800'}">${escapeHtml(payMethod)}</span>
                                         ${s.editedAt ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-700">Editada</span>' : ''}
                                     </div>
-                                    <p class="text-[11px] text-slate-600 truncate mt-0.5">${(s.items || []).map(i => `${i.qty}x ${i.name}`).join(', ')}</p>
-                                    <p class="text-[10px] text-slate-400">${formatDateTime(s.createdAt)} • ${escapeHtml(s.sellerName)}${s.paymentMethod === 'fiado' && s.customerName ? ` • ${escapeHtml(s.customerName)}` : ''}</p>
+                                    <p class="text-[11px] text-slate-600 truncate mt-0.5">${(s.items || []).map(i => `${i.qty}x ${escapeHtml(i.name)}`).join(', ')}</p>
+                                    <p class="text-[10px] text-slate-400">${formatDateTime(s.createdAt)} • ${escapeHtml(s.sellerName)}${payMethod === 'fiado' && s.customerName ? ` • ${escapeHtml(s.customerName)}` : ''}</p>
                                 </div>
                                 <div class="flex items-center gap-1.5 shrink-0">
-                                    <button onclick="app.reopenReceipt('${s.id}')" class="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs" title="Ver recibo / WhatsApp">
+                                    <button onclick="app.reopenReceipt('${sid}')" class="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs" title="Ver recibo / WhatsApp">
                                         <i class="fa-solid fa-receipt"></i>
                                     </button>
                                     ${canEdit ? `
-                                        <button onclick="app.openEditSaleModal('${s.id}')" class="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1">
+                                        <button onclick="app.openEditSaleModal('${sid}')" class="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1">
                                             <i class="fa-solid fa-pen"></i><span>Editar</span>
                                         </button>
                                     ` : ''}
                                     ${canDelete ? `
-                                        <button onclick="app.deleteSale('${s.id}', true)" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="Eliminar venta">
+                                        <button onclick="app.deleteSale('${sid}', true)" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="Eliminar venta">
                                             <i class="fa-solid fa-trash"></i>
                                         </button>
                                     ` : ''}
                                 </div>
                             </div>
-                        `).join('')}
+                        `;}).join('')}
                     </div>
 
                     <button onclick="app.closeModal()" class="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
@@ -1680,10 +1709,11 @@
                         const inCart = state.cart.find(c => c.id === p.id);
                         const noStock = Boolean(p.noStockControl);
                         const outOfStock = !noStock && p.stock <= 0;
-                        const lowStock = !noStock && p.stock > 0 && p.stock <= (p.minStock || 5);
+                        const lowStock = !noStock && p.stock > 0 && p.stock <= (p.minStock ?? 5);
                         const hasPhoto = Boolean(p.photo);
+                        const pid = escapeAttrJs(p.id);
                         return `
-                            <button onclick="app.addToCart('${p.id}')" ${outOfStock ? 'disabled' : ''}
+                            <button onclick="app.addToCart('${pid}')" ${outOfStock ? 'disabled' : ''}
                                 class="group relative bg-white rounded-2xl p-2.5 sm:p-3 border-2 text-left transition flex flex-col justify-between min-h-[126px] ${
                                     outOfStock
                                         ? 'opacity-50 border-slate-100 cursor-not-allowed'
@@ -1775,23 +1805,26 @@
                     </div>
                 `;
             }
-            return state.cart.map(item => `
+            return state.cart.map(item => {
+                const iid = escapeAttrJs(item.id);
+                return `
                 <div class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 border border-slate-100">
                     <div class="min-w-0 flex-1">
                         <p class="text-xs font-bold text-slate-900 truncate">${escapeHtml(item.name)}</p>
                         <p class="text-[11px] text-slate-500">${formatBs(item.price)} c/u</p>
                     </div>
                     <div class="flex items-center gap-1.5">
-                        <button type="button" onclick="app.updateCartQty('${item.id}', -1)" class="w-8 h-8 rounded-xl bg-white border border-slate-200 text-slate-700 active:bg-red-50 active:text-red-600 font-extrabold text-sm flex items-center justify-center">-</button>
-                        <button type="button" onclick="app.openCartQtyModal('${item.id}')" title="Toca para elegir cantidad rápida (ej: 6 o 10 panes)" class="min-w-[32px] h-8 px-1.5 rounded-xl bg-white border border-dashed border-slate-300 hover:border-emerald-500 text-center text-sm font-extrabold text-slate-900">${item.qty}</button>
-                        <button type="button" onclick="app.updateCartQty('${item.id}', 1)" class="w-8 h-8 rounded-xl bg-white border border-slate-200 text-slate-700 active:bg-emerald-50 active:text-emerald-600 font-extrabold text-sm flex items-center justify-center">+</button>
+                        <button type="button" onclick="app.updateCartQty('${iid}', -1)" class="w-8 h-8 rounded-xl bg-white border border-slate-200 text-slate-700 active:bg-red-50 active:text-red-600 font-extrabold text-sm flex items-center justify-center">-</button>
+                        <button type="button" onclick="app.openCartQtyModal('${iid}')" title="Toca para elegir cantidad rápida (ej: 6 o 10 panes)" class="min-w-[32px] h-8 px-1.5 rounded-xl bg-white border border-dashed border-slate-300 hover:border-emerald-500 text-center text-sm font-extrabold text-slate-900">${item.qty}</button>
+                        <button type="button" onclick="app.updateCartQty('${iid}', 1)" class="w-8 h-8 rounded-xl bg-white border border-slate-200 text-slate-700 active:bg-emerald-50 active:text-emerald-600 font-extrabold text-sm flex items-center justify-center">+</button>
                     </div>
                     <span class="text-xs font-extrabold text-slate-900 w-16 text-right">${formatBs(item.price * item.qty)}</span>
                 </div>
-            `).join('');
+            `;}).join('');
         }
 
         function openQuickSaleModal() {
+            if (!hasPerm('quick_sale')) return showToast('No tienes permiso para usar Venta Rápida', 'error');
             openModal(`
                 <form onsubmit="app.addQuickSaleToCart(event)" class="p-6 space-y-4">
                     <div class="flex items-center justify-between">
@@ -1809,7 +1842,7 @@
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">Precio en Bolivianos (Bs.) *</label>
-                        <input type="number" step="0.50" min="0.50" id="qs-price" required autofocus placeholder="Ej: 5.00"
+                        <input type="number" step="0.01" min="0.10" id="qs-price" required autofocus placeholder="Ej: 5.00"
                             class="w-full px-4 py-3.5 rounded-xl border border-slate-300 text-xl font-extrabold text-emerald-700 outline-none focus:ring-2 focus:ring-amber-500">
                     </div>
                     <div class="flex gap-2 flex-wrap">
@@ -1826,9 +1859,11 @@
 
         function addQuickSaleToCart(e) {
             e.preventDefault();
+            if (!hasPerm('quick_sale')) return showToast('No tienes permiso para usar Venta Rápida', 'error');
             const name = document.getElementById('qs-name').value.trim() || 'Venta Rápida / Varios';
-            const price = parseFloat(document.getElementById('qs-price').value);
-            if (isNaN(price) || price <= 0) return;
+            const rawPrice = parseFloat(document.getElementById('qs-price').value);
+            if (isNaN(rawPrice) || rawPrice <= 0) return;
+            const price = Number(rawPrice.toFixed(2));
 
             state.cart.push({
                 id: 'quick_' + Date.now(),
@@ -1886,7 +1921,7 @@
                     <div id="pay-panel-efectivo" class="mb-5">
                         <label class="block text-xs font-bold text-slate-600 mb-1">Billete recibido (opcional para ver el cambio):</label>
                         <div class="flex gap-2 items-center">
-                            <input type="number" step="0.50" id="checkout-received" oninput="app.calcChange()" placeholder="${total.toFixed(2)}"
+                            <input type="number" step="0.01" min="0" id="checkout-received" oninput="app.calcChange()" placeholder="${total.toFixed(2)}"
                                 class="flex-1 px-4 py-3 rounded-xl border border-slate-300 text-base font-extrabold focus:ring-2 focus:ring-emerald-500 outline-none">
                             <div class="px-4 py-2 rounded-xl bg-slate-100 text-right min-w-[115px]">
                                 <span class="block text-[10px] text-slate-500 uppercase font-bold">Cambio</span>
@@ -1918,8 +1953,8 @@
                     </div>
 
                     <div class="flex gap-3">
-                        <button onclick="app.clearCart(); app.closeModal();" class="px-4 py-3.5 rounded-2xl bg-red-50 text-red-600 font-bold text-sm">Vaciar</button>
-                        <button id="btn-confirm-sale" onclick="app.confirmSale()" class="flex-1 py-4 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-base shadow-lg shadow-emerald-200 transition">
+                        <button type="button" onclick="app.clearCart(); app.closeModal();" class="px-4 py-3.5 rounded-2xl bg-red-50 text-red-600 font-bold text-sm">Vaciar</button>
+                        <button type="button" id="btn-confirm-sale" onclick="app.confirmSale()" class="flex-1 py-4 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-base shadow-lg shadow-emerald-200 transition">
                             <i class="fa-solid fa-check mr-1.5"></i> Confirmar Venta
                         </button>
                     </div>
@@ -1928,17 +1963,33 @@
         }
 
         async function confirmSale() {
+            if (!hasPerm('pos_sell')) return showToast('No tienes permiso para vender', 'error');
             if (state.cart.length === 0 || state.isSavingSale) return;
-            const method = document.getElementById('checkout-pay-method').value;
+            const method = document.getElementById('checkout-pay-method')?.value || 'efectivo';
             let customerId = null;
             let customerName = 'Cliente al paso';
 
             if (method === 'fiado') {
+                if (!hasPerm('manage_fiados')) return showToast('No tienes permiso para anotar fiados', 'error');
                 const sel = document.getElementById('checkout-customer-id');
                 if (!sel || !sel.value) return showToast('Elige un vecino para el fiado', 'error');
                 customerId = sel.value;
                 const c = state.customers.find(x => x.id === customerId);
-                if (c) customerName = c.name;
+                if (!c) return showToast('Vecino no encontrado', 'error');
+                customerName = c.name;
+            }
+
+            // Validar y agrupar stock por producto antes de guardar
+            const qtyByProduct = {};
+            for (const item of state.cart) {
+                if (item.isQuick) continue;
+                qtyByProduct[item.id] = Number(((qtyByProduct[item.id] || 0) + (Number(item.qty) || 0)).toFixed(2));
+            }
+            for (const [prodId, neededQty] of Object.entries(qtyByProduct)) {
+                const prod = state.products.find(p => p.id === prodId);
+                if (prod && !prod.noStockControl && neededQty > (Number(prod.stock) || 0)) {
+                    return showToast(`Stock insuficiente para ${prod.name} (disponible: ${prod.stock})`, 'warning');
+                }
             }
 
             state.isSavingSale = true;
@@ -1949,11 +2000,19 @@
             }
 
             const total = getCartTotal();
-            const totalCost = state.cart.reduce((s, i) => s + (i.cost || 0) * i.qty, 0);
+            const totalCost = state.cart.reduce((s, i) => s + (Number(i.cost) || 0) * (Number(i.qty) || 0), 0);
+            const now = Date.now();
 
             const saleDoc = {
-                id: 'v_' + Date.now(),
-                items: state.cart.map(i => ({ id: i.id, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0, isQuick: Boolean(i.isQuick) })),
+                id: 'v_' + now,
+                items: state.cart.map(i => ({
+                    id: i.id,
+                    name: i.name,
+                    qty: Number(i.qty),
+                    price: Number(i.price),
+                    cost: Number(i.cost || 0),
+                    isQuick: Boolean(i.isQuick)
+                })),
                 total: Number(total.toFixed(2)),
                 totalCost: Number(totalCost.toFixed(2)),
                 profit: Number((total - totalCost).toFixed(2)),
@@ -1963,20 +2022,19 @@
                 sellerEmail: state.currentUser.email,
                 sellerName: state.currentUser.name,
                 status: 'completed',
-                createdAt: Date.now()
+                createdAt: now
             };
 
             try {
                 const batch = writeBatch(state.db);
                 batch.set(doc(state.db, 'tb_sales', saleDoc.id), saleDoc);
 
-                for (const item of state.cart) {
-                    if (item.isQuick) continue;
-                    const prod = state.products.find(p => p.id === item.id);
+                for (const [prodId, neededQty] of Object.entries(qtyByProduct)) {
+                    const prod = state.products.find(p => p.id === prodId);
                     if (prod && !prod.noStockControl) {
                         batch.set(doc(state.db, 'tb_products', prod.id), {
                             ...prod,
-                            stock: Math.max(0, Number((prod.stock - item.qty).toFixed(2)))
+                            stock: Math.max(0, Number(((Number(prod.stock) || 0) - neededQty).toFixed(2)))
                         });
                     }
                 }
@@ -1987,42 +2045,57 @@
                         const desc = state.cart.map(i => `${i.qty}x ${i.name}`).join(', ');
                         batch.set(doc(state.db, 'tb_customers', cust.id), {
                             ...cust,
-                            debt: Number(((cust.debt || 0) + total).toFixed(2)),
-                            history: [{ date: Date.now(), type: 'fiado', amount: total, note: desc, by: state.currentUser.name, saleId: saleDoc.id }, ...(cust.history || [])]
+                            debt: Number(((Number(cust.debt) || 0) + total).toFixed(2)),
+                            history: [{ date: now, type: 'fiado', amount: total, note: desc, by: state.currentUser.name, saleId: saleDoc.id }, ...(cust.history || [])]
                         });
                     }
                 }
 
                 await runWrite(batch.commit());
-                state.recentSales = state.recentSales.filter(x => x.id !== s.id);
-                state.olderSales = state.olderSales.filter(x => x.id !== s.id);
+                state.recentSales = [saleDoc, ...state.recentSales.filter(x => x.id !== saleDoc.id)];
                 rebuildMergedRecords();
-                if (fromModal) closeModal();
-                showToast('Venta eliminada. Stock, caja y fiados actualizados', 'success');
-                renderCurrentView();
+                state.cart = [];
+                updatePosGrid();
+                updatePosCartPanels();
+                showReceiptModal(saleDoc);
+                showToast('¡Venta registrada con éxito!', 'success');
             } catch (err) {
-                console.error('Error al eliminar venta:', err);
-                showToast(`No se pudo eliminar la venta (${err.code || 'error'})`, 'error');
+                console.error('Error al registrar venta:', err);
+                const msg = err?.code === 'permission-denied'
+                    ? 'Sin permiso en Firebase para guardar la venta. Revisa las Reglas de Firestore.'
+                    : `No se pudo registrar la venta (${err?.code || 'error'})`;
+                showToast(msg, 'error');
+            } finally {
+                state.isSavingSale = false;
+                if (btn && document.body.contains(btn)) {
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="fa-solid fa-check mr-1.5"></i> Confirmar Venta';
+                }
             }
         }
 
         function showReceiptModal(sale) {
-            const payLabel = sale.paymentMethod === 'efectivo' ? 'Efectivo' : sale.paymentMethod === 'qr' ? 'QR Simple' : 'Fiado';
+            const payLabel = sale.paymentMethod === 'efectivo'
+                ? 'Efectivo'
+                : sale.paymentMethod === 'qr'
+                    ? 'QR Simple'
+                    : `Fiado${sale.customerName ? ` (${sale.customerName})` : ''}`;
             const canEditSale = hasPerm('edit_sales');
             const canDeleteSale = hasPerm('void_sales');
+            const sid = escapeAttrJs(sale.id);
 
             const text = [
                 `*${state.settings.storeName}*`,
-                `${state.settings.address}`,
+                state.settings.address || '',
                 `Fecha: ${formatDateTime(sale.createdAt)}`,
                 `Atendido por: ${sale.sellerName}`,
                 `Pago: ${payLabel}`,
                 `--------------------`,
-                ...sale.items.map(i => `${i.qty}x ${i.name} = ${formatBs(i.price * i.qty)}`),
+                ...(sale.items || []).map(i => `${i.qty}x ${i.name} = ${formatBs(i.price * i.qty)}`),
                 `--------------------`,
                 `*TOTAL: ${formatBs(sale.total)}*`,
                 `¡Gracias por su compra!`
-            ].join('\n');
+            ].filter(Boolean).join('\n');
 
             registerWaMessage('last_receipt', text, '');
 
@@ -2032,11 +2105,11 @@
                         <i class="fa-solid fa-circle-check"></i>
                     </div>
                     <h3 class="text-xl font-extrabold text-slate-900">¡Venta Registrada!</h3>
-                    <p class="text-xs text-slate-500 mb-4">${formatDateTime(sale.createdAt)} • ${payLabel}</p>
+                    <p class="text-xs text-slate-500 mb-4">${formatDateTime(sale.createdAt)} • ${escapeHtml(payLabel)}</p>
 
                     <div class="bg-slate-50 rounded-2xl p-4 text-left border border-slate-200 mb-5 text-xs space-y-1.5 font-mono">
                         <p class="font-bold text-slate-800 text-center pb-2 border-b border-dashed border-slate-300">${escapeHtml(state.settings.storeName)}</p>
-                        ${sale.items.map(i => `
+                        ${(sale.items || []).map(i => `
                             <div class="flex justify-between">
                                 <span class="truncate pr-2">${i.qty}x ${escapeHtml(i.name)}</span>
                                 <span class="font-bold shrink-0">${formatBs(i.price * i.qty)}</span>
@@ -2059,12 +2132,12 @@
                     ${(canEditSale || canDeleteSale) ? `
                         <div class="grid ${canEditSale && canDeleteSale ? 'grid-cols-2' : 'grid-cols-1'} gap-2 mt-3">
                             ${canEditSale ? `
-                                <button onclick="app.openEditSaleModal('${sale.id}')" class="py-2.5 rounded-xl text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 transition">
+                                <button onclick="app.openEditSaleModal('${sid}')" class="py-2.5 rounded-xl text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 transition">
                                     <i class="fa-solid fa-pen mr-1"></i> Editar esta venta
                                 </button>
                             ` : ''}
                             ${canDeleteSale ? `
-                                <button onclick="app.deleteSale('${sale.id}', true)" class="py-2.5 rounded-xl text-xs font-bold text-red-500 bg-red-50 hover:bg-red-100 transition">
+                                <button onclick="app.deleteSale('${sid}', true)" class="py-2.5 rounded-xl text-xs font-bold text-red-500 bg-red-50 hover:bg-red-100 transition">
                                     <i class="fa-solid fa-trash mr-1"></i> Eliminar venta
                                 </button>
                             ` : ''}
@@ -2080,7 +2153,7 @@
         function renderInventoryView(container) {
             const canEdit = hasPerm('edit_products');
             const canSeeCosts = hasPerm('view_costs');
-            const lowStockCount = state.products.filter(p => !p.noStockControl && p.stock <= (p.minStock || 5)).length;
+            const lowStockCount = state.products.filter(p => !p.noStockControl && p.stock <= (p.minStock ?? 5)).length;
             const expiringCount = state.products.filter(p => getExpiryStatus(p.expiryDate) !== null).length;
             const invCapital = state.products.reduce((s, p) => s + (p.noStockControl ? 0 : (p.cost || 0) * (p.stock || 0)), 0);
 
@@ -2149,7 +2222,7 @@
             const filtered = state.products.filter(p => {
                 const matchQ = !q || p.name.toLowerCase().includes(q) || (p.code && p.code.toLowerCase().includes(q));
                 const matchF = state.invFilter === 'all'
-                    || (state.invFilter === 'low' && !p.noStockControl && p.stock <= (p.minStock || 5))
+                    || (state.invFilter === 'low' && !p.noStockControl && p.stock <= (p.minStock ?? 5))
                     || (state.invFilter === 'exp' && getExpiryStatus(p.expiryDate) !== null);
                 return matchQ && matchF;
             });
@@ -2161,14 +2234,15 @@
 
             list.innerHTML = filtered.map(p => {
                 const noStock = Boolean(p.noStockControl);
-                const isLow = !noStock && p.stock <= (p.minStock || 5);
+                const isLow = !noStock && p.stock <= (p.minStock ?? 5);
                 const exp = getExpiryStatus(p.expiryDate);
                 const margin = p.cost > 0 ? (((p.price - p.cost) / p.cost) * 100).toFixed(0) : 0;
+                const pid = escapeAttrJs(p.id);
 
                 return `
                     <div class="bg-white rounded-2xl p-3.5 sm:p-4 border ${exp?.type === 'expired' ? 'border-red-300' : isLow ? 'border-amber-300' : 'border-slate-200'} flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div class="flex items-center gap-3 min-w-0 flex-1">
-                            <button type="button" ${canEdit ? `onclick="app.openProductModal('${p.id}')"` : 'disabled'}
+                            <button type="button" ${canEdit ? `onclick="app.openProductModal('${pid}')"` : 'disabled'}
                                 class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden bg-slate-50 border border-slate-200/80 p-1 flex items-center justify-center shrink-0 ${canEdit ? 'hover:border-emerald-400 active:scale-95 transition' : ''}"
                                 title="${canEdit ? 'Toca para cambiar o agregar foto' : ''}">
                                 ${p.photo ? `
@@ -2203,15 +2277,15 @@
                         </div>
                         <div class="flex items-center justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
                             ${canRestock && !noStock ? `
-                                <button onclick="app.openRestockModal('${p.id}')" class="flex-1 sm:flex-none justify-center px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold flex items-center gap-1.5">
+                                <button onclick="app.openRestockModal('${pid}')" class="flex-1 sm:flex-none justify-center px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold flex items-center gap-1.5">
                                     <i class="fa-solid fa-plus"></i> Stock
                                 </button>
                             ` : ''}
                             ${canEdit ? `
-                                <button onclick="app.openProductModal('${p.id}')" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs" title="Editar"><i class="fa-solid fa-pen"></i></button>
+                                <button onclick="app.openProductModal('${pid}')" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs" title="Editar"><i class="fa-solid fa-pen"></i></button>
                             ` : ''}
                             ${canDelete ? `
-                                <button onclick="app.deleteProduct('${p.id}')" class="p-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="Eliminar"><i class="fa-solid fa-trash"></i></button>
+                                <button onclick="app.deleteProduct('${pid}')" class="p-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="Eliminar"><i class="fa-solid fa-trash"></i></button>
                             ` : ''}
                         </div>
                     </div>
@@ -2239,7 +2313,7 @@
                     <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
                         <div class="flex items-center gap-3.5">
                             <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl border-2 border-dashed border-slate-300 bg-white p-1 overflow-hidden flex items-center justify-center shrink-0">
-                                <img id="prod-photo-preview" src="${state.productPhotoDraft ? escapeHtml(state.productPhotoDraft) : ''}" alt="Vista previa"
+                                <img id="prod-photo-preview" ${state.productPhotoDraft ? `src="${escapeHtml(state.productPhotoDraft)}"` : ''} alt="Vista previa"
                                     onerror="app.clearProductPhoto(true)"
                                     class="${state.productPhotoDraft ? '' : 'hidden'} w-full h-full object-contain rounded-xl">
                                 <div id="prod-photo-placeholder" class="${state.productPhotoDraft ? 'hidden' : ''} text-center text-slate-400">
@@ -2301,16 +2375,16 @@
                     <div class="grid grid-cols-2 gap-3">
                         <div>
                             <label class="block text-xs font-bold text-slate-600 mb-1">Precio Venta (Bs.) *</label>
-                            <input type="number" step="0.10" min="0" id="prod-price" required value="${p ? p.price : ''}" placeholder="0.00"
+                            <input type="number" step="0.01" min="0" id="prod-price" required value="${p ? (p.price ?? '') : ''}" placeholder="0.00"
                                 class="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-base font-extrabold text-emerald-700 outline-none">
                         </div>
                         ${canSeeCosts ? `
                             <div>
                                 <label class="block text-xs font-bold text-slate-600 mb-1">Precio Compra (Bs.)</label>
-                                <input type="number" step="0.10" min="0" id="prod-cost" value="${p ? p.cost : ''}" placeholder="0.00"
+                                <input type="number" step="0.01" min="0" id="prod-cost" value="${p ? (p.cost ?? '') : ''}" placeholder="0.00"
                                     class="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-base outline-none">
                             </div>
-                        ` : `<input type="hidden" id="prod-cost" value="${p ? p.cost : 0}">`}
+                        ` : `<input type="hidden" id="prod-cost" value="${p ? (p.cost ?? 0) : 0}">`}
                     </div>
 
                     <label class="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-teal-50/70 border border-teal-200/80 cursor-pointer">
@@ -2329,12 +2403,12 @@
                     <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                         <div id="prod-stock-group" class="${noStock ? 'hidden' : ''}">
                             <label class="block text-xs font-bold text-slate-600 mb-1">Stock *</label>
-                            <input type="number" step="0.5" min="0" id="prod-stock" ${noStock ? '' : 'required'} value="${p ? p.stock : 0}"
+                            <input type="number" step="0.01" min="0" id="prod-stock" ${noStock ? '' : 'required'} value="${p ? (p.stock ?? 0) : 0}"
                                 class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none">
                         </div>
                         <div id="prod-min-group" class="${noStock ? 'hidden' : ''}">
                             <label class="block text-xs font-bold text-slate-600 mb-1">Alerta Mín.</label>
-                            <input type="number" step="1" min="0" id="prod-min" value="${p ? (p.minStock || 5) : 5}"
+                            <input type="number" step="0.01" min="0" id="prod-min" value="${p ? (p.minStock ?? 5) : 5}"
                                 class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none">
                         </div>
                         <div class="${noStock ? 'col-span-2 sm:col-span-3' : 'col-span-2 sm:col-span-1'}" id="prod-unit-group">
@@ -2350,7 +2424,7 @@
                             class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm outline-none">
                     </div>
 
-                    <button type="submit" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-md">
+                    <button type="submit" id="btn-save-product" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-sm shadow-md">
                         Guardar Producto
                     </button>
                 </form>
@@ -2475,26 +2549,47 @@
 
         async function saveProductForm(e) {
             e.preventDefault();
+            if (!hasPerm('edit_products')) return showToast('No tienes permiso para editar productos', 'error');
+            const name = document.getElementById('prod-name').value.trim();
+            if (!name) return showToast('Escribe el nombre del producto', 'warning');
+
+            const btn = document.getElementById('btn-save-product');
+            if (btn && btn.disabled) return;
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Guardando...';
+            }
+
             const id = document.getElementById('prod-id').value || 'p_' + Date.now();
             const noStockControl = document.getElementById('prod-no-stock').checked;
+            const parsedMin = parseFloat(document.getElementById('prod-min').value);
             const docData = {
                 id,
-                name: document.getElementById('prod-name').value.trim(),
+                name,
                 category: document.getElementById('prod-cat').value,
                 code: document.getElementById('prod-code').value.trim(),
-                cost: parseFloat(document.getElementById('prod-cost').value) || 0,
-                price: parseFloat(document.getElementById('prod-price').value) || 0,
+                cost: Math.max(0, parseFloat(document.getElementById('prod-cost').value) || 0),
+                price: Math.max(0, parseFloat(document.getElementById('prod-price').value) || 0),
                 noStockControl,
-                stock: noStockControl ? 0 : (parseFloat(document.getElementById('prod-stock').value) || 0),
-                minStock: noStockControl ? 0 : (parseFloat(document.getElementById('prod-min').value) || 5),
+                stock: noStockControl ? 0 : Math.max(0, parseFloat(document.getElementById('prod-stock').value) || 0),
+                minStock: noStockControl ? 0 : (Number.isFinite(parsedMin) ? Math.max(0, parsedMin) : 5),
                 unit: document.getElementById('prod-unit').value.trim() || 'u.',
                 expiryDate: document.getElementById('prod-expiry').value || '',
                 photo: state.productPhotoDraft || ''
             };
-            await dbSave('tb_products', docData);
-            state.productPhotoDraft = '';
-            closeModal();
-            showToast('Producto guardado', 'success');
+            try {
+                await dbSave('tb_products', docData);
+                state.productPhotoDraft = '';
+                closeModal();
+                showToast('Producto guardado', 'success');
+            } catch (err) {
+                console.error('Error guardando producto:', err);
+                showToast(`No se pudo guardar el producto (${err?.code || 'error'})`, 'error');
+                if (btn && document.body.contains(btn)) {
+                    btn.disabled = false;
+                    btn.textContent = 'Guardar Producto';
+                }
+            }
         }
 
         function openRestockModal(productId) {
@@ -2502,7 +2597,7 @@
             const p = state.products.find(x => x.id === productId);
             if (!p) return;
             openModal(`
-                <form onsubmit="app.saveRestockForm(event, '${p.id}')" class="p-6 space-y-4">
+                <form onsubmit="app.saveRestockForm(event, '${escapeAttrJs(p.id)}')" class="p-6 space-y-4">
                     <div class="flex items-center justify-between">
                         <h3 class="text-lg font-extrabold text-slate-900">Ingresar Mercadería</h3>
                         <button type="button" onclick="app.closeModal()" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button>
@@ -2513,10 +2608,10 @@
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">¿Cuántos llegaron? (+)</label>
-                        <input type="number" step="1" min="1" id="restock-qty" required autofocus placeholder="Ej: 12"
+                        <input type="number" step="0.01" min="0.01" id="restock-qty" required autofocus placeholder="Ej: 12"
                             class="w-full px-4 py-3.5 rounded-xl border border-slate-300 text-lg font-extrabold focus:ring-2 focus:ring-blue-500 outline-none">
                     </div>
-                    <button type="submit" class="w-full py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm">
+                    <button type="submit" id="btn-save-restock" class="w-full py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-extrabold text-sm">
                         Sumar al Stock
                     </button>
                 </form>
@@ -2525,22 +2620,45 @@
 
         async function saveRestockForm(e, productId) {
             e.preventDefault();
+            if (!hasPerm('restock')) return showToast('Sin permiso para aumentar stock', 'error');
             const qty = parseFloat(document.getElementById('restock-qty').value);
             const p = state.products.find(x => x.id === productId);
             if (!p || isNaN(qty) || qty <= 0) return;
-            await dbSave('tb_products', { ...p, stock: Number((p.stock + qty).toFixed(2)) });
-            closeModal();
-            showToast(`+${qty} añadidos a ${p.name}`, 'success');
+
+            const btn = document.getElementById('btn-save-restock');
+            if (btn && btn.disabled) return;
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Guardando...';
+            }
+
+            try {
+                await dbSave('tb_products', { ...p, stock: Number(((Number(p.stock) || 0) + qty).toFixed(2)) });
+                closeModal();
+                showToast(`+${qty} añadidos a ${p.name}`, 'success');
+            } catch (err) {
+                console.error('Error al aumentar stock:', err);
+                showToast(`No se pudo actualizar el stock (${err?.code || 'error'})`, 'error');
+                if (btn && document.body.contains(btn)) {
+                    btn.disabled = false;
+                    btn.textContent = 'Sumar al Stock';
+                }
+            }
         }
 
         async function deleteProduct(productId) {
-            if (!hasPerm('delete_products')) return showToast('Solo la dueña puede borrar productos', 'error');
+            if (!hasPerm('delete_products')) return showToast('No tienes permiso para eliminar productos', 'error');
             const p = state.products.find(x => x.id === productId);
             if (!p) return;
             const ok = await showConfirm('Eliminar Producto', `¿Borrar "${p.name}" de la tienda?`);
             if (!ok) return;
-            await dbDelete('tb_products', productId);
-            showToast('Producto eliminado', 'info');
+            try {
+                await dbDelete('tb_products', productId);
+                showToast('Producto eliminado', 'info');
+            } catch (err) {
+                console.error('Error eliminando producto:', err);
+                showToast(`No se pudo eliminar el producto (${err?.code || 'error'})`, 'error');
+            }
         }
 
         // =========================================================================
@@ -2582,6 +2700,7 @@
                             </div>
                         ` : state.customers.map(c => {
                             const hasDebt = (c.debt || 0) > 0;
+                            const cid = escapeAttrJs(c.id);
                             const msg = `Hola ${c.name}, le saludamos de ${state.settings.storeName}. Le recordamos amablemente que tiene un saldo pendiente de ${formatBs(c.debt || 0)}. ¡Muchas gracias!`;
                             const waKey = registerWaMessage('fiado_' + c.id, msg, c.phone || '');
                             return `
@@ -2599,17 +2718,17 @@
                                         </div>
                                         <div class="flex items-center gap-2 flex-wrap">
                                             ${hasDebt ? `
-                                                <button onclick="app.openPayDebtModal('${c.id}')" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                                                <button onclick="app.openPayDebtModal('${cid}')" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
                                                     <i class="fa-solid fa-hand-holding-dollar mr-1"></i> Cobrar
                                                 </button>
-                                                <button onclick="app.shareWhatsAppByKey('${escapeHtml(waKey)}')" class="px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold">
+                                                <button onclick="app.shareWhatsAppByKey('${escapeAttrJs(waKey)}')" class="px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold">
                                                     <i class="fa-brands fa-whatsapp mr-1"></i> Recordar
                                                 </button>
                                             ` : ''}
-                                            <button onclick="app.openCustomerHistoryModal('${c.id}')" class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Detalle</button>
-                                            <button onclick="app.openCustomerModal('${c.id}')" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs" title="Editar vecino"><i class="fa-solid fa-pen"></i></button>
+                                            <button onclick="app.openCustomerHistoryModal('${cid}')" class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Detalle</button>
+                                            <button onclick="app.openCustomerModal('${cid}')" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs" title="Editar vecino"><i class="fa-solid fa-pen"></i></button>
                                             ${owner ? `
-                                                <button onclick="app.deleteCustomer('${c.id}')" class="p-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="Eliminar vecino"><i class="fa-solid fa-trash"></i></button>
+                                                <button onclick="app.deleteCustomer('${cid}')" class="p-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="Eliminar vecino"><i class="fa-solid fa-trash"></i></button>
                                             ` : ''}
                                         </div>
                                     </div>
@@ -2622,6 +2741,7 @@
         }
 
         function openCustomerModal(customerId = null) {
+            if (!hasPerm('manage_fiados')) return showToast('No tienes permiso para gestionar fiados', 'error');
             const c = customerId ? state.customers.find(x => x.id === customerId) : null;
             openModal(`
                 <form onsubmit="app.saveCustomerForm(event)" class="p-6 space-y-4">
@@ -2629,7 +2749,7 @@
                         <h3 class="text-lg font-extrabold text-slate-900">${c ? 'Editar Vecino' : 'Agregar Vecino al Cuaderno'}</h3>
                         <button type="button" onclick="app.closeModal()" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button>
                     </div>
-                    <input type="hidden" id="cust-id" value="${c ? c.id : ''}">
+                    <input type="hidden" id="cust-id" value="${c ? escapeHtml(c.id) : ''}">
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">Nombre *</label>
                         <input type="text" id="cust-name" required value="${c ? escapeHtml(c.name) : ''}" placeholder="Ej: Sra. Rosa Quispe" class="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-emerald-500">
@@ -2642,25 +2762,45 @@
                         <label class="block text-xs font-bold text-slate-600 mb-1">Referencia</label>
                         <input type="text" id="cust-note" value="${c ? escapeHtml(c.note || '') : ''}" placeholder="Ej: Casa esquina frente a la tienda" class="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm outline-none">
                     </div>
-                    <button type="submit" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm">Guardar Vecino</button>
+                    <button type="submit" id="btn-save-customer" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-sm">Guardar Vecino</button>
                 </form>
             `);
         }
 
         async function saveCustomerForm(e) {
             e.preventDefault();
+            if (!hasPerm('manage_fiados')) return showToast('No tienes permiso para gestionar fiados', 'error');
+            const name = document.getElementById('cust-name').value.trim();
+            if (!name) return showToast('Escribe el nombre del vecino', 'warning');
+
+            const btn = document.getElementById('btn-save-customer');
+            if (btn && btn.disabled) return;
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Guardando...';
+            }
+
             const id = document.getElementById('cust-id').value || 'c_' + Date.now();
             const existing = state.customers.find(x => x.id === id);
-            await dbSave('tb_customers', {
-                id,
-                name: document.getElementById('cust-name').value.trim(),
-                phone: document.getElementById('cust-phone').value.trim(),
-                note: document.getElementById('cust-note').value.trim(),
-                debt: existing ? (existing.debt || 0) : 0,
-                history: existing ? (existing.history || []) : []
-            });
-            closeModal();
-            showToast('Vecino guardado', 'success');
+            try {
+                await dbSave('tb_customers', {
+                    id,
+                    name,
+                    phone: document.getElementById('cust-phone').value.trim(),
+                    note: document.getElementById('cust-note').value.trim(),
+                    debt: existing ? (existing.debt || 0) : 0,
+                    history: existing ? (existing.history || []) : []
+                });
+                closeModal();
+                showToast('Vecino guardado', 'success');
+            } catch (err) {
+                console.error('Error guardando vecino:', err);
+                showToast(`No se pudo guardar el vecino (${err?.code || 'error'})`, 'error');
+                if (btn && document.body.contains(btn)) {
+                    btn.disabled = false;
+                    btn.textContent = 'Guardar Vecino';
+                }
+            }
         }
 
         async function deleteCustomer(customerId) {
@@ -2670,26 +2810,33 @@
             const debtWarn = (c.debt || 0) > 0 ? ` Atención: todavía figura con una deuda de ${formatBs(c.debt)}.` : '';
             const ok = await showConfirm('Eliminar Vecino', `¿Borrar a "${c.name}" del cuaderno de fiados?${debtWarn}`);
             if (!ok) return;
-            await dbDelete('tb_customers', customerId);
-            showToast('Vecino eliminado del cuaderno', 'info');
+            try {
+                await dbDelete('tb_customers', customerId);
+                showToast('Vecino eliminado del cuaderno', 'info');
+            } catch (err) {
+                console.error('Error eliminando vecino:', err);
+                showToast(`No se pudo eliminar el vecino (${err?.code || 'error'})`, 'error');
+            }
         }
 
         function openPayDebtModal(customerId) {
+            if (!hasPerm('manage_fiados')) return showToast('No tienes permiso para cobrar fiados', 'error');
             const c = state.customers.find(x => x.id === customerId);
             if (!c) return;
+            const currentDebt = Number(c.debt || 0);
             openModal(`
-                <form onsubmit="app.savePayDebtForm(event, '${c.id}')" class="p-6 space-y-4">
+                <form onsubmit="app.savePayDebtForm(event, '${escapeAttrJs(c.id)}')" class="p-6 space-y-4">
                     <div class="flex items-center justify-between">
                         <h3 class="text-lg font-extrabold text-slate-900">Cobrar Deuda</h3>
                         <button type="button" onclick="app.closeModal()" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                     <div class="p-4 rounded-2xl bg-amber-50 border border-amber-200">
                         <p class="text-xs font-bold text-amber-800">${escapeHtml(c.name)}</p>
-                        <p class="text-xl font-extrabold text-amber-900 mt-0.5">Debe: ${formatBs(c.debt)}</p>
+                        <p class="text-xl font-extrabold text-amber-900 mt-0.5">Debe: ${formatBs(currentDebt)}</p>
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">¿Cuánto está pagando ahora? (Bs.)</label>
-                        <input type="number" step="0.50" min="0.50" max="${c.debt}" id="debt-pay-amount" required value="${c.debt.toFixed(2)}"
+                        <input type="number" step="0.01" min="0.01" max="${currentDebt.toFixed(2)}" id="debt-pay-amount" required value="${currentDebt.toFixed(2)}"
                             class="w-full px-4 py-3.5 rounded-xl border border-slate-300 text-lg font-extrabold outline-none focus:ring-2 focus:ring-emerald-500">
                     </div>
                     <div>
@@ -2699,29 +2846,51 @@
                             <option value="qr">QR Simple</option>
                         </select>
                     </div>
-                    <button type="submit" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm">Confirmar Pago</button>
+                    <button type="submit" id="btn-save-debt-pay" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-sm">Confirmar Pago</button>
                 </form>
             `);
         }
 
         async function savePayDebtForm(e, customerId) {
             e.preventDefault();
+            if (!hasPerm('manage_fiados')) return showToast('No tienes permiso para cobrar fiados', 'error');
             const c = state.customers.find(x => x.id === customerId);
             if (!c) return;
-            const amount = parseFloat(document.getElementById('debt-pay-amount').value);
+            const amount = Number((parseFloat(document.getElementById('debt-pay-amount').value) || 0).toFixed(2));
             const method = document.getElementById('debt-pay-method').value;
+            const currentDebt = Number(c.debt || 0);
             if (isNaN(amount) || amount <= 0) return;
+            if (amount > currentDebt + 0.001) {
+                return showToast(`El monto supera la deuda (${formatBs(currentDebt)})`, 'warning');
+            }
 
-            await dbSave('tb_customers', {
-                ...c,
-                debt: Math.max(0, Number((c.debt - amount).toFixed(2))),
-                history: [{ date: Date.now(), type: 'pago', amount, note: `Abono (${method.toUpperCase()})`, by: state.currentUser.name }, ...(c.history || [])]
-            });
-            closeModal();
-            showToast(`Cobro de ${formatBs(amount)} anotado`, 'success');
+            const btn = document.getElementById('btn-save-debt-pay');
+            if (btn && btn.disabled) return;
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Guardando...';
+            }
+
+            try {
+                await dbSave('tb_customers', {
+                    ...c,
+                    debt: Math.max(0, Number((currentDebt - amount).toFixed(2))),
+                    history: [{ date: Date.now(), type: 'pago', amount, note: `Abono (${method.toUpperCase()})`, by: state.currentUser.name }, ...(c.history || [])]
+                });
+                closeModal();
+                showToast(`Cobro de ${formatBs(amount)} anotado`, 'success');
+            } catch (err) {
+                console.error('Error registrando pago de deuda:', err);
+                showToast(`No se pudo registrar el abono (${err?.code || 'error'})`, 'error');
+                if (btn && document.body.contains(btn)) {
+                    btn.disabled = false;
+                    btn.textContent = 'Confirmar Pago';
+                }
+            }
         }
 
         function openCustomerHistoryModal(customerId) {
+            if (!hasPerm('manage_fiados')) return showToast('No tienes permiso para ver fiados', 'error');
             const c = state.customers.find(x => x.id === customerId);
             if (!c) return;
             openModal(`
@@ -2754,6 +2923,7 @@
         // 11. VISTA 4: MI CAJA, GASTOS (CRUD COMPLETO) Y EXPORTACIÓN EXCEL
         // =========================================================================
         function renderReportsView(container) {
+            if (!hasPerm('view_reports')) return;
             const canSeeCosts = hasPerm('view_costs');
             const canEditSale = hasPerm('edit_sales');
             const canDeleteSale = hasPerm('void_sales');
@@ -2762,17 +2932,17 @@
             const now = new Date();
             const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
             const startOfWeek = startOfToday - (6 * 86400000);
-            const inPeriod = (ts) => state.reportPeriod === 'today' ? ts >= startOfToday : state.reportPeriod === 'week' ? ts >= startOfWeek : true;
+            const inPeriod = (ts) => state.reportPeriod === 'today' ? (ts || 0) >= startOfToday : state.reportPeriod === 'week' ? (ts || 0) >= startOfWeek : true;
 
             const validSales = state.sales.filter(s => s.status !== 'voided' && inPeriod(s.createdAt));
             const periodExpenses = state.expenses.filter(ex => inPeriod(ex.createdAt));
 
-            const totalSales = validSales.reduce((s, v) => s + v.total, 0);
-            const cashSales = validSales.filter(v => v.paymentMethod === 'efectivo').reduce((s, v) => s + v.total, 0);
-            const qrSales = validSales.filter(v => v.paymentMethod === 'qr').reduce((s, v) => s + v.total, 0);
-            const fiadoSales = validSales.filter(v => v.paymentMethod === 'fiado').reduce((s, v) => s + v.total, 0);
-            const totalExpenses = periodExpenses.reduce((s, e) => s + e.amount, 0);
-            const totalProfit = validSales.reduce((s, v) => s + (v.profit || 0), 0);
+            const totalSales = validSales.reduce((s, v) => s + (Number(v.total) || 0), 0);
+            const cashSales = validSales.filter(v => v.paymentMethod === 'efectivo').reduce((s, v) => s + (Number(v.total) || 0), 0);
+            const qrSales = validSales.filter(v => v.paymentMethod === 'qr').reduce((s, v) => s + (Number(v.total) || 0), 0);
+            const fiadoSales = validSales.filter(v => v.paymentMethod === 'fiado').reduce((s, v) => s + (Number(v.total) || 0), 0);
+            const totalExpenses = periodExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+            const totalProfit = validSales.reduce((s, v) => s + (Number(v.profit) || 0), 0);
 
             const bySellerMap = {};
             validSales.forEach(s => {
@@ -2887,7 +3057,7 @@
                                             <p class="font-bold text-slate-900 text-sm truncate">${escapeHtml(st.name)}</p>
                                             <span class="text-sm font-extrabold text-emerald-700 shrink-0">${formatBs(st.total)}</span>
                                         </div>
-                                        <p class="text-[11px] text-slate-500 mt-1">${st.count} ventas • Efec: <b>${formatBs(st.efectivo)}</b> • QR: <b>${formatBs(st.qr)}</b></p>
+                                        <p class="text-[11px] text-slate-500 mt-1">${st.count} ventas • Efec: <b>${formatBs(st.efectivo)}</b> • QR: <b>${formatBs(st.qr)}</b>${st.fiado > 0 ? ` • Fiado: <b>${formatBs(st.fiado)}</b>` : ''}</p>
                                     </div>
                                 `).join('')}
                             </div>
@@ -2898,33 +3068,36 @@
                         <div class="bg-white rounded-2xl border border-slate-200 p-5">
                             <h3 class="text-sm font-extrabold text-slate-900 mb-3">Historial de Ventas</h3>
                             <div class="space-y-2.5 max-h-96 overflow-y-auto pr-1">
-                                ${validSales.length === 0 ? '<p class="text-xs text-slate-400 text-center py-6">Sin ventas todavía</p>' : validSales.map(s => `
+                                ${validSales.length === 0 ? '<p class="text-xs text-slate-400 text-center py-6">Sin ventas todavía</p>' : validSales.map(s => {
+                                    const payMethod = s.paymentMethod || 'efectivo';
+                                    const sid = escapeAttrJs(s.id);
+                                    return `
                                     <div class="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
                                         <div class="min-w-0">
                                             <div class="flex items-center gap-1.5 flex-wrap">
                                                 <span class="text-sm font-extrabold text-slate-900">${formatBs(s.total)}</span>
-                                                <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase ${s.paymentMethod === 'efectivo' ? 'bg-emerald-100 text-emerald-700' : s.paymentMethod === 'qr' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-800'}">${s.paymentMethod}</span>
+                                                <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase ${payMethod === 'efectivo' ? 'bg-emerald-100 text-emerald-700' : payMethod === 'qr' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-800'}">${escapeHtml(payMethod)}</span>
                                                 ${s.editedAt ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-700" title="Editada por ${escapeHtml(s.editedBy || '')}">Editada${s.editedBy ? ` (${escapeHtml(s.editedBy.split(' ')[0])})` : ''}</span>` : ''}
                                             </div>
-                                            <p class="text-[11px] text-slate-600 truncate mt-0.5">${s.items.map(i => `${i.qty}x ${i.name}`).join(', ')}</p>
-                                            <p class="text-[10px] text-slate-400">${formatDateTime(s.createdAt)} • ${escapeHtml(s.sellerName)}${s.paymentMethod === 'fiado' && s.customerName ? ` • ${escapeHtml(s.customerName)}` : ''}</p>
+                                            <p class="text-[11px] text-slate-600 truncate mt-0.5">${(s.items || []).map(i => `${i.qty}x ${escapeHtml(i.name)}`).join(', ')}</p>
+                                            <p class="text-[10px] text-slate-400">${formatDateTime(s.createdAt)} • ${escapeHtml(s.sellerName)}${payMethod === 'fiado' && s.customerName ? ` • ${escapeHtml(s.customerName)}` : ''}</p>
                                         </div>
                                         ${(canEditSale || canDeleteSale) ? `
                                             <div class="flex items-center gap-1.5 shrink-0">
                                                 ${canEditSale ? `
-                                                    <button onclick="app.openEditSaleModal('${s.id}')" class="px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-600 text-xs font-bold flex items-center gap-1" title="Editar productos, precios o pago de esta venta">
+                                                    <button onclick="app.openEditSaleModal('${sid}')" class="px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-600 text-xs font-bold flex items-center gap-1" title="Editar productos, precios o pago de esta venta">
                                                         <i class="fa-solid fa-pen"></i><span class="hidden sm:inline">Editar</span>
                                                     </button>
                                                 ` : ''}
                                                 ${canDeleteSale ? `
-                                                    <button onclick="app.deleteSale('${s.id}')" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold" title="Eliminar venta, devolver stock y actualizar caja">
+                                                    <button onclick="app.deleteSale('${sid}')" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold" title="Eliminar venta, devolver stock y actualizar caja">
                                                         <i class="fa-solid fa-trash"></i>
                                                     </button>
                                                 ` : ''}
                                             </div>
                                         ` : ''}
                                     </div>
-                                `).join('')}
+                                `;}).join('')}
                             </div>
                         </div>
 
@@ -2934,7 +3107,9 @@
                                 <button onclick="app.openExpenseModal()" class="text-xs font-bold text-red-600 hover:underline">+ Anotar</button>
                             </div>
                             <div class="space-y-2.5 max-h-96 overflow-y-auto pr-1">
-                                ${periodExpenses.length === 0 ? '<p class="text-xs text-slate-400 text-center py-6">Sin gastos registrados en este período</p>' : periodExpenses.map(ex => `
+                                ${periodExpenses.length === 0 ? '<p class="text-xs text-slate-400 text-center py-6">Sin gastos registrados en este período</p>' : periodExpenses.map(ex => {
+                                    const eid = escapeAttrJs(ex.id);
+                                    return `
                                     <div class="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
                                         <div class="min-w-0">
                                             <p class="text-xs font-bold text-slate-900 truncate">${escapeHtml(ex.description)}</p>
@@ -2943,12 +3118,12 @@
                                         <div class="flex items-center gap-2 shrink-0">
                                             <span class="text-sm font-extrabold text-red-600">-${formatBs(ex.amount)}</span>
                                             ${owner ? `
-                                                <button onclick="app.openExpenseModal('${ex.id}')" class="p-1.5 rounded-lg bg-slate-200/70 hover:bg-slate-200 text-slate-600 text-xs" title="Editar gasto"><i class="fa-solid fa-pen"></i></button>
-                                                <button onclick="app.deleteExpense('${ex.id}')" class="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="Eliminar gasto"><i class="fa-solid fa-trash"></i></button>
+                                                <button onclick="app.openExpenseModal('${eid}')" class="p-1.5 rounded-lg bg-slate-200/70 hover:bg-slate-200 text-slate-600 text-xs" title="Editar gasto"><i class="fa-solid fa-pen"></i></button>
+                                                <button onclick="app.deleteExpense('${eid}')" class="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="Eliminar gasto"><i class="fa-solid fa-trash"></i></button>
                                             ` : ''}
                                         </div>
                                     </div>
-                                `).join('')}
+                                `;}).join('')}
                             </div>
                         </div>
                     </div>
@@ -2957,6 +3132,7 @@
         }
 
         function openExpenseModal(expenseId = null) {
+            if (!hasPerm('view_reports')) return showToast('No tienes permiso para anotar gastos', 'error');
             const ex = expenseId ? state.expenses.find(x => x.id === expenseId) : null;
             if (ex && !isPrimaryOwner()) return showToast('Solo la dueña puede editar gastos', 'error');
 
@@ -2966,7 +3142,7 @@
                         <h3 class="text-lg font-extrabold text-slate-900">${ex ? 'Editar Gasto' : 'Anotar Gasto / Pago'}</h3>
                         <button type="button" onclick="app.closeModal()" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button>
                     </div>
-                    <input type="hidden" id="exp-id" value="${ex ? ex.id : ''}">
+                    <input type="hidden" id="exp-id" value="${ex ? escapeHtml(ex.id) : ''}">
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">¿En qué se gastó? *</label>
                         <input type="text" id="exp-desc" required value="${ex ? escapeHtml(ex.description) : ''}" placeholder="Ej: Camión de Pil / Bolsas / Luz"
@@ -2975,7 +3151,7 @@
                     <div class="grid grid-cols-2 gap-3">
                         <div>
                             <label class="block text-xs font-bold text-slate-600 mb-1">Monto (Bs.) *</label>
-                            <input type="number" step="0.50" min="0.50" id="exp-amount" required value="${ex ? ex.amount : ''}" placeholder="0.00"
+                            <input type="number" step="0.01" min="0.01" id="exp-amount" required value="${ex ? ex.amount : ''}" placeholder="0.00"
                                 class="w-full px-4 py-3 rounded-xl border border-slate-300 text-base font-extrabold text-red-600 outline-none">
                         </div>
                         <div>
@@ -2985,7 +3161,7 @@
                             </select>
                         </div>
                     </div>
-                    <button type="submit" class="w-full py-3.5 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-sm">
+                    <button type="submit" id="btn-save-expense" class="w-full py-3.5 rounded-2xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-extrabold text-sm">
                         ${ex ? 'Guardar Cambios' : 'Registrar Gasto'}
                     </button>
                 </form>
@@ -2994,24 +3170,51 @@
 
         async function saveExpenseForm(e) {
             e.preventDefault();
+            if (!hasPerm('view_reports')) return showToast('No tienes permiso para anotar gastos', 'error');
             const id = document.getElementById('exp-id').value || 'ex_' + Date.now();
             const existing = state.expenses.find(x => x.id === id);
+            if (existing && !isPrimaryOwner()) return showToast('Solo la dueña puede editar gastos', 'error');
+
+            const description = document.getElementById('exp-desc').value.trim();
+            const amount = Number((parseFloat(document.getElementById('exp-amount').value) || 0).toFixed(2));
+            if (!description || amount <= 0) return showToast('Completa la descripción y un monto mayor a 0', 'warning');
+
+            const btn = document.getElementById('btn-save-expense');
+            if (btn && btn.disabled) return;
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Guardando...';
+            }
+
             const updatedExp = {
                 id,
-                description: document.getElementById('exp-desc').value.trim(),
-                amount: parseFloat(document.getElementById('exp-amount').value) || 0,
+                description,
+                amount,
                 category: document.getElementById('exp-cat').value,
                 by: existing ? existing.by : state.currentUser.name,
                 createdAt: existing ? existing.createdAt : Date.now()
             };
-            await dbSave('tb_expenses', updatedExp);
-            const oldIdx = state.olderExpenses.findIndex(x => x.id === id);
-            if (oldIdx !== -1) {
-                state.olderExpenses[oldIdx] = updatedExp;
+
+            try {
+                await dbSave('tb_expenses', updatedExp);
+                const oldIdx = state.olderExpenses.findIndex(x => x.id === id);
+                if (oldIdx !== -1) {
+                    state.olderExpenses[oldIdx] = updatedExp;
+                } else {
+                    state.recentExpenses = [updatedExp, ...state.recentExpenses.filter(x => x.id !== id)];
+                }
                 rebuildMergedRecords();
+                closeModal();
+                showToast(existing ? 'Gasto actualizado' : 'Gasto registrado', 'success');
+                renderCurrentView();
+            } catch (err) {
+                console.error('Error guardando gasto:', err);
+                showToast(`No se pudo guardar el gasto (${err?.code || 'error'})`, 'error');
+                if (btn && document.body.contains(btn)) {
+                    btn.disabled = false;
+                    btn.textContent = existing ? 'Guardar Cambios' : 'Registrar Gasto';
+                }
             }
-            closeModal();
-            showToast(existing ? 'Gasto actualizado' : 'Gasto registrado', 'success');
         }
 
         async function deleteExpense(expenseId) {
@@ -3020,45 +3223,54 @@
             if (!ex) return;
             const ok = await showConfirm('Eliminar Gasto', `¿Borrar el gasto "${ex.description}" de ${formatBs(ex.amount)}?`);
             if (!ok) return;
-            await dbDelete('tb_expenses', expenseId);
-            const oldIdx = state.olderExpenses.findIndex(x => x.id === expenseId);
-            if (oldIdx !== -1) {
-                state.olderExpenses.splice(oldIdx, 1);
+            try {
+                await dbDelete('tb_expenses', expenseId);
+                state.recentExpenses = state.recentExpenses.filter(x => x.id !== expenseId);
+                state.olderExpenses = state.olderExpenses.filter(x => x.id !== expenseId);
                 rebuildMergedRecords();
                 renderCurrentView();
+                showToast('Gasto eliminado', 'info');
+            } catch (err) {
+                console.error('Error eliminando gasto:', err);
+                showToast(`No se pudo eliminar el gasto (${err?.code || 'error'})`, 'error');
             }
-            showToast('Gasto eliminado', 'info');
         }
 
         async function exportSalesCsv() {
-            if (!state.allHistoryLoaded) {
-                showToast('Cargando historial completo para Excel...', 'info');
-                await loadAllHistoryOnDemand(true);
+            if (!isPrimaryOwner()) return showToast('Solo la dueña puede exportar a Excel', 'error');
+            try {
+                if (!state.allHistoryLoaded) {
+                    showToast('Cargando historial completo para Excel...', 'info');
+                    await loadAllHistoryOnDemand(true);
+                }
+                const validSales = state.sales.filter(s => s.status !== 'voided');
+                if (validSales.length === 0) return showToast('No hay ventas para exportar', 'info');
+                const headers = ['Fecha', 'Vendedor', 'Metodo Pago', 'Cliente', 'Detalle', 'Total (Bs)', 'Ganancia (Bs)', 'Editada Por'];
+                const rows = validSales.map(s => [
+                    formatDateTime(s.createdAt),
+                    s.sellerName || '',
+                    s.paymentMethod || '',
+                    s.customerName || 'Cliente al paso',
+                    (s.items || []).map(i => `${i.qty}x ${i.name}`).join(' | '),
+                    (Number(s.total) || 0).toFixed(2),
+                    (Number(s.profit) || 0).toFixed(2),
+                    s.editedBy || ''
+                ]);
+                const csv = '\uFEFF' + [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `ventas_market_graciela_${new Date().toISOString().slice(0, 10)}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showToast('Archivo Excel (.CSV) descargado', 'success');
+            } catch (err) {
+                console.error('Error exportando Excel:', err);
+                showToast('No se pudo exportar el archivo Excel', 'error');
             }
-            const validSales = state.sales.filter(s => s.status !== 'voided');
-            if (validSales.length === 0) return showToast('No hay ventas para exportar', 'info');
-            const headers = ['Fecha', 'Vendedor', 'Metodo Pago', 'Cliente', 'Detalle', 'Total (Bs)', 'Ganancia (Bs)', 'Editada Por'];
-            const rows = validSales.map(s => [
-                formatDateTime(s.createdAt),
-                s.sellerName || '',
-                s.paymentMethod || '',
-                s.customerName || 'Cliente al paso',
-                (s.items || []).map(i => `${i.qty}x ${i.name}`).join(' | '),
-                (s.total || 0).toFixed(2),
-                (s.profit || 0).toFixed(2),
-                s.editedBy || ''
-            ]);
-            const csv = '\uFEFF' + [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `ventas_market_graciela_${new Date().toISOString().slice(0, 10)}.csv`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
-            showToast('Archivo Excel (.CSV) descargado', 'success');
         }
 
         // -------------------------------------------------------------------------
@@ -3188,12 +3400,12 @@
                     <div class="grid grid-cols-3 gap-2 items-center">
                         <div>
                             <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Cantidad</label>
-                            <input type="number" step="0.5" min="0.5" value="${it.qty}" oninput="app.editSaleUpdateItem(${idx}, 'qty', this.value)"
+                            <input type="number" step="0.01" min="0.01" value="${it.qty}" oninput="app.editSaleUpdateItem(${idx}, 'qty', this.value)"
                                 class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-extrabold text-slate-900 outline-none focus:ring-2 focus:ring-blue-500">
                         </div>
                         <div>
                             <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Precio (Bs.)</label>
-                            <input type="number" step="0.10" min="0" value="${it.price}" oninput="app.editSaleUpdateItem(${idx}, 'price', this.value)"
+                            <input type="number" step="0.01" min="0" value="${it.price}" oninput="app.editSaleUpdateItem(${idx}, 'price', this.value)"
                                 class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-extrabold text-emerald-700 outline-none focus:ring-2 focus:ring-blue-500">
                         </div>
                         <div class="text-right pt-3">
@@ -3278,11 +3490,12 @@
         async function saveEditedSale(e) {
             e.preventDefault();
             if (!hasPerm('edit_sales')) return showToast('No tienes permiso para editar ventas', 'error');
+            if (state.isSavingEditSale) return;
             const draft = state.editingSaleDraft;
             if (!draft) return;
 
             const oldSale = state.sales.find(x => x.id === draft.id);
-            if (!oldSale) return showToast('Esta venta ya no existe', 'error');
+            if (!oldSale || oldSale.status === 'voided') return showToast('Esta venta ya no existe', 'error');
 
             const validItems = draft.items.filter(it => (Number(it.qty) || 0) > 0);
             if (validItems.length === 0) {
@@ -3323,6 +3536,7 @@
                 }
             }
 
+            state.isSavingEditSale = true;
             const btn = document.getElementById('btn-save-edit-sale');
             if (btn) {
                 btn.disabled = true;
@@ -3427,26 +3641,31 @@
                 const oldIdx = state.olderSales.findIndex(x => x.id === oldSale.id);
                 if (oldIdx !== -1) {
                     state.olderSales[oldIdx] = updatedSale;
-                    rebuildMergedRecords();
+                } else {
+                    const recIdx = state.recentSales.findIndex(x => x.id === oldSale.id);
+                    if (recIdx !== -1) state.recentSales[recIdx] = updatedSale;
                 }
+                rebuildMergedRecords();
                 state.editingSaleDraft = null;
                 closeModal();
                 showToast('Venta actualizada. Stock, caja y fiados al día', 'success');
-                if (oldIdx !== -1) renderCurrentView();
+                renderCurrentView();
             } catch (err) {
                 console.error('Error al editar venta:', err);
-                showToast('No se pudo actualizar la venta', 'error');
-                if (btn) {
+                showToast(`No se pudo actualizar la venta (${err?.code || 'error'})`, 'error');
+                if (btn && document.body.contains(btn)) {
                     btn.disabled = false;
                     btn.innerHTML = '<i class="fa-solid fa-floppy-disk mr-1.5"></i> Guardar Cambios';
                 }
+            } finally {
+                state.isSavingEditSale = false;
             }
         }
 
         async function deleteSale(saleId, fromModal = false) {
             if (!hasPerm('void_sales')) return showToast('No tienes permiso para eliminar ventas', 'error');
             const s = state.sales.find(x => x.id === saleId);
-            if (!s) return showToast('Esta venta ya fue eliminada', 'info');
+            if (!s || s.status === 'voided') return showToast('Esta venta ya fue eliminada', 'info');
 
             const fiadoMsg = s.paymentMethod === 'fiado'
                 ? ' También se descontará automáticamente de la deuda del vecino en Fiados.'
@@ -3461,13 +3680,18 @@
                 const batch = writeBatch(state.db);
                 batch.delete(doc(state.db, 'tb_sales', s.id));
 
+                const returnByProduct = {};
                 for (const item of (s.items || [])) {
                     if (item.isQuick) continue;
-                    const p = state.products.find(x => x.id === item.id);
+                    returnByProduct[item.id] = Number(((returnByProduct[item.id] || 0) + (Number(item.qty) || 0)).toFixed(2));
+                }
+                for (const [prodId, qtyToReturn] of Object.entries(returnByProduct)) {
+                    if (qtyToReturn <= 0) continue;
+                    const p = state.products.find(x => x.id === prodId);
                     if (p && !p.noStockControl) {
                         batch.set(doc(state.db, 'tb_products', p.id), {
                             ...p,
-                            stock: Number(((p.stock || 0) + item.qty).toFixed(2))
+                            stock: Number(((Number(p.stock) || 0) + qtyToReturn).toFixed(2))
                         });
                     }
                 }
@@ -3487,24 +3711,22 @@
                         }
                         batch.set(doc(state.db, 'tb_customers', cust.id), {
                             ...cust,
-                            debt: Math.max(0, Number(((cust.debt || 0) - s.total).toFixed(2))),
+                            debt: Math.max(0, Number(((Number(cust.debt) || 0) - (Number(s.total) || 0)).toFixed(2))),
                             history: prevHistory
                         });
                     }
                 }
 
                 await runWrite(batch.commit());
-                const oldIdx = state.olderSales.findIndex(x => x.id === s.id);
-                if (oldIdx !== -1) {
-                    state.olderSales.splice(oldIdx, 1);
-                    rebuildMergedRecords();
-                }
+                state.recentSales = state.recentSales.filter(x => x.id !== s.id);
+                state.olderSales = state.olderSales.filter(x => x.id !== s.id);
+                rebuildMergedRecords();
                 if (fromModal) closeModal();
                 showToast('Venta eliminada. Stock, caja y fiados actualizados', 'success');
-                if (oldIdx !== -1) renderCurrentView();
+                renderCurrentView();
             } catch (err) {
                 console.error('Error al eliminar venta:', err);
-                showToast('No se pudo eliminar la venta', 'error');
+                showToast(`No se pudo eliminar la venta (${err?.code || 'error'})`, 'error');
             }
         }
 
@@ -3539,6 +3761,7 @@
                             const owner = Boolean(u.isPrimaryOwner);
                             const preset = ROLE_PRESETS[u.role] || { label: 'Permisos a medida', badge: 'bg-amber-100 text-amber-800' };
                             const activePerms = PERMISSIONS_CATALOG.filter(p => userHasPerm(u, p.key));
+                            const uid = escapeAttrJs(u.id);
                             return `
                                 <div class="bg-white rounded-2xl p-4 border ${owner ? 'border-emerald-300 bg-emerald-50/20' : u.active ? 'border-slate-200' : 'border-red-200 bg-red-50/20'}">
                                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -3565,13 +3788,13 @@
                                         </div>
                                         ${!owner ? `
                                             <div class="flex items-center gap-2 shrink-0 flex-wrap">
-                                                <button onclick="app.openUserRoleModal('${u.id}')" class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold">
+                                                <button onclick="app.openUserRoleModal('${uid}')" class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold">
                                                     <i class="fa-solid fa-sliders mr-1"></i> Cambiar Permisos
                                                 </button>
-                                                <button onclick="app.toggleUserActive('${u.id}')" class="px-3 py-2 rounded-xl ${u.active ? 'bg-amber-50 hover:bg-amber-100 text-amber-800' : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'} text-xs font-bold">
+                                                <button onclick="app.toggleUserActive('${uid}')" class="px-3 py-2 rounded-xl ${u.active ? 'bg-amber-50 hover:bg-amber-100 text-amber-800' : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'} text-xs font-bold">
                                                     ${u.active ? 'Bloquear' : 'Activar'}
                                                 </button>
-                                                <button onclick="app.deleteTeamUser('${u.id}')" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="Eliminar ayudante">
+                                                <button onclick="app.deleteTeamUser('${uid}')" class="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="Eliminar ayudante">
                                                     <i class="fa-solid fa-trash"></i>
                                                 </button>
                                             </div>
@@ -3645,7 +3868,7 @@
                         </div>
                     </div>
 
-                    <button type="submit" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-md">
+                    <button type="submit" id="btn-save-user-role" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-sm shadow-md">
                         Guardar Permisos
                     </button>
                 </form>
@@ -3664,16 +3887,26 @@
 
         async function saveUserRoleForm(e) {
             e.preventDefault();
+            if (!isPrimaryOwner()) return showToast('Solo la dueña puede cambiar permisos', 'error');
+            const name = document.getElementById('usr-name').value.trim();
             const email = document.getElementById('usr-email').value.trim().toLowerCase();
             const isEditing = document.getElementById('usr-editing').value === '1';
             const existing = state.users.find(x => x.id === email);
             const role = document.getElementById('usr-role').value || 'personalizado';
 
+            if (!name || !email) return showToast('Completa el nombre y correo Gmail', 'warning');
             if (!isEditing && existing) {
                 return showToast('Ese correo ya está en tu lista de ayudantes', 'error');
             }
-            if (email === (state.settings.ownerEmail || '').toLowerCase()) {
+            if (email === (state.settings.ownerEmail || '').trim().toLowerCase()) {
                 return showToast('Ese es tu propio correo de Dueña', 'warning');
+            }
+
+            const btn = document.getElementById('btn-save-user-role');
+            if (btn && btn.disabled) return;
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Guardando...';
             }
 
             const perms = { manage_team: false, manage_backups: false };
@@ -3681,35 +3914,56 @@
                 perms[cb.getAttribute('data-perm')] = cb.checked;
             });
 
-            await dbSave('tb_users', {
-                id: email,
-                name: document.getElementById('usr-name').value.trim(),
-                email,
-                role: role === 'admin' ? 'personalizado' : role,
-                isPrimaryOwner: false,
-                active: existing ? existing.active : true,
-                perms,
-                permsVersion: 2,
-                createdAt: existing ? existing.createdAt : Date.now()
-            });
-            closeModal();
-            showToast('Correo y permisos guardados al instante', 'success');
+            try {
+                await dbSave('tb_users', {
+                    id: email,
+                    name,
+                    email,
+                    role: role === 'admin' ? 'personalizado' : role,
+                    isPrimaryOwner: false,
+                    active: existing ? existing.active : true,
+                    perms,
+                    permsVersion: 2,
+                    createdAt: existing ? existing.createdAt : Date.now()
+                });
+                closeModal();
+                showToast('Correo y permisos guardados al instante', 'success');
+            } catch (err) {
+                console.error('Error guardando ayudante:', err);
+                showToast(`No se pudo guardar los permisos (${err?.code || 'error'})`, 'error');
+                if (btn && document.body.contains(btn)) {
+                    btn.disabled = false;
+                    btn.textContent = 'Guardar Permisos';
+                }
+            }
         }
 
         async function toggleUserActive(userId) {
+            if (!isPrimaryOwner()) return showToast('Solo la dueña puede cambiar accesos', 'error');
             const u = state.users.find(x => x.id === userId);
             if (!u || u.isPrimaryOwner) return;
-            await dbSave('tb_users', { ...u, active: !u.active });
-            showToast(u.active ? 'Acceso bloqueado al instante' : 'Acceso activado nuevamente', 'info');
+            try {
+                await dbSave('tb_users', { ...u, active: !u.active });
+                showToast(u.active ? 'Acceso bloqueado al instante' : 'Acceso activado nuevamente', 'info');
+            } catch (err) {
+                console.error('Error cambiando estado del ayudante:', err);
+                showToast(`No se pudo cambiar el estado (${err?.code || 'error'})`, 'error');
+            }
         }
 
         async function deleteTeamUser(userId) {
+            if (!isPrimaryOwner()) return showToast('Solo la dueña puede eliminar ayudantes', 'error');
             const u = state.users.find(x => x.id === userId);
             if (!u || u.isPrimaryOwner) return;
             const ok = await showConfirm('Quitar Ayudante', `¿Eliminar el acceso de ${u.email}?`);
             if (!ok) return;
-            await dbDelete('tb_users', userId);
-            showToast('Cuenta eliminada', 'info');
+            try {
+                await dbDelete('tb_users', userId);
+                showToast('Cuenta eliminada', 'info');
+            } catch (err) {
+                console.error('Error eliminando ayudante:', err);
+                showToast(`No se pudo eliminar la cuenta (${err?.code || 'error'})`, 'error');
+            }
         }
 
         // =========================================================================
@@ -3828,6 +4082,7 @@
                             <div class="space-y-2">
                                 ${state.isLoadingBackups ? '<p class="text-xs text-slate-400 text-center py-4"><i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Cargando copias de seguridad...</p>' : state.backups.length === 0 ? '<p class="text-xs text-slate-400 text-center py-4">Sin copias todavía.</p>' : state.backups.map(b => {
                                     const sizeKb = b.snapshotJson ? Math.max(1, Math.round(b.snapshotJson.length / 1024)) : 0;
+                                    const bid = escapeAttrJs(b.id);
                                     return `
                                     <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                         <div>
@@ -3835,8 +4090,8 @@
                                             <p class="text-[11px] text-slate-500">${escapeHtml(b.googleEmail)} • ${escapeHtml(b.summary || '')}</p>
                                         </div>
                                         <div class="flex gap-2">
-                                            <button onclick="app.restoreCloudBackup('${b.id}')" class="px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-bold">Restaurar</button>
-                                            <button onclick="app.deleteCloudBackup('${b.id}')" class="p-2 rounded-xl bg-red-50 text-red-600 text-xs"><i class="fa-solid fa-trash"></i></button>
+                                            <button onclick="app.restoreCloudBackup('${bid}')" class="px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-bold">Restaurar</button>
+                                            <button onclick="app.deleteCloudBackup('${bid}')" class="p-2 rounded-xl bg-red-50 text-red-600 text-xs"><i class="fa-solid fa-trash"></i></button>
                                         </div>
                                     </div>
                                 `;}).join('')}
@@ -3871,10 +4126,16 @@
         }
 
         async function loadStarterProducts() {
-            const batch = writeBatch(state.db);
-            SEED_PRODUCTS.forEach(p => batch.set(doc(state.db, 'tb_products', p.id), p));
-            await runWrite(batch.commit());
-            showToast('12 productos bolivianos cargados a tu base de datos', 'success');
+            if (!hasPerm('manage_backups')) return;
+            try {
+                const batch = writeBatch(state.db);
+                SEED_PRODUCTS.forEach(p => batch.set(doc(state.db, 'tb_products', p.id), p));
+                await runWrite(batch.commit());
+                showToast('12 productos bolivianos cargados a tu base de datos', 'success');
+            } catch (err) {
+                console.error('Error cargando productos ejemplo:', err);
+                showToast(`No se pudieron cargar los productos (${err?.code || 'error'})`, 'error');
+            }
         }
 
         function buildBackupPayload() {
@@ -3892,88 +4153,142 @@
         }
 
         async function createCloudBackup() {
-            if (!state.allHistoryLoaded) {
-                showToast('Reuniendo historial completo para el backup...', 'info');
-                await loadAllHistoryOnDemand(true);
+            if (!hasPerm('manage_backups')) return;
+            try {
+                if (!state.allHistoryLoaded) {
+                    showToast('Reuniendo historial completo para el backup...', 'info');
+                    await loadAllHistoryOnDemand(true);
+                }
+                const payload = buildBackupPayload();
+                let jsonStr = JSON.stringify(payload);
+                let strippedPhotos = false;
+                // Protege el espacio y el límite de 1 MB por documento en Firestore
+                if (jsonStr.length > 500000) {
+                    const lightPayload = {
+                        ...payload,
+                        products: payload.products.map(({ photo, ...rest }) => rest)
+                    };
+                    jsonStr = JSON.stringify(lightPayload);
+                    strippedPhotos = true;
+                }
+                if (jsonStr.length > 900000) {
+                    return showToast('El historial supera el límite de copia en nube (1 MB). Usa "Guardar en Google Drive".', 'warning');
+                }
+                await dbSave('tb_backups', {
+                    id: 'bk_' + Date.now(),
+                    googleEmail: state.currentUser.email,
+                    createdAt: Date.now(),
+                    summary: `${state.products.length} prod. • ${state.sales.length} ventas • ${state.customers.length} vecinos${strippedPhotos ? ' (sin fotos por tamaño)' : ''}`,
+                    snapshotJson: jsonStr
+                });
+                await loadBackupsOnDemand(true);
+                showToast(
+                    strippedPhotos
+                        ? 'Backup guardado en la nube (usa "Google Drive" para respaldo completo con fotos)'
+                        : '¡Copia de seguridad guardada en la nube!',
+                    'success'
+                );
+            } catch (err) {
+                console.error('Error creando respaldo en la nube:', err);
+                showToast(`No se pudo guardar el respaldo (${err?.code || 'error'})`, 'error');
             }
-            const payload = buildBackupPayload();
-            let jsonStr = JSON.stringify(payload);
-            let strippedPhotos = false;
-            // Protege el espacio y el límite de 1 MB por documento en Firestore
-            if (jsonStr.length > 500000) {
-                const lightPayload = {
-                    ...payload,
-                    products: payload.products.map(({ photo, ...rest }) => rest)
-                };
-                jsonStr = JSON.stringify(lightPayload);
-                strippedPhotos = true;
-            }
-            await dbSave('tb_backups', {
-                id: 'bk_' + Date.now(),
-                googleEmail: state.currentUser.email,
-                createdAt: Date.now(),
-                summary: `${state.products.length} prod. • ${state.sales.length} ventas • ${state.customers.length} vecinos${strippedPhotos ? ' (sin fotos por tamaño)' : ''}`,
-                snapshotJson: jsonStr
-            });
-            await loadBackupsOnDemand(true);
-            showToast(
-                strippedPhotos
-                    ? 'Backup guardado en la nube (usa "Google Drive" para respaldo completo con fotos)'
-                    : '¡Copia de seguridad guardada en la nube!',
-                'success'
-            );
         }
 
         async function exportJsonBackup() {
-            if (!state.allHistoryLoaded) {
-                showToast('Reuniendo historial completo para Google Drive...', 'info');
-                await loadAllHistoryOnDemand(true);
+            if (!hasPerm('manage_backups')) return;
+            try {
+                if (!state.allHistoryLoaded) {
+                    showToast('Reuniendo historial completo para Google Drive...', 'info');
+                    await loadAllHistoryOnDemand(true);
+                }
+                const blob = new Blob([JSON.stringify(buildBackupPayload(), null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `respaldo_market_graciela_${new Date().toISOString().slice(0, 10)}.json`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showToast('Archivo descargado. Súbelo a tu Google Drive.', 'success');
+            } catch (err) {
+                console.error('Error exportando JSON:', err);
+                showToast('No se pudo descargar el respaldo', 'error');
             }
-            const blob = new Blob([JSON.stringify(buildBackupPayload(), null, 2)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `respaldo_market_graciela_${new Date().toISOString().slice(0, 10)}.json`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
-            showToast('Archivo descargado. Súbelo a tu Google Drive.', 'success');
         }
 
         async function restoreFromPayload(data) {
+            if (!hasPerm('manage_backups')) return;
             if (!data || !Array.isArray(data.products)) return showToast('Archivo de respaldo no válido', 'error');
             const ok = await showConfirm('Restaurar Tienda', `Se recuperarán ${data.products.length} productos y ${(data.sales || []).length} ventas. ¿Continuar?`);
             if (!ok) return;
 
-            if (data.settings) {
-                await dbSave('tb_settings', { ...data.settings, id: 'main', ownerEmail: state.settings.ownerEmail });
-            }
-            for (const p of (data.products || [])) await dbSave('tb_products', p);
-            for (const c of (data.customers || [])) await dbSave('tb_customers', c);
-            for (const s of (data.sales || [])) await dbSave('tb_sales', s);
-            for (const e of (data.expenses || [])) await dbSave('tb_expenses', e);
-            for (const u of (data.users || [])) {
-                const emailId = (u.email || u.id || '').trim().toLowerCase();
-                if (emailId && emailId !== state.settings.ownerEmail) {
-                    await dbSave('tb_users', { ...u, id: emailId, email: emailId, isPrimaryOwner: false });
+            try {
+                const ops = [];
+                if (data.settings) {
+                    ops.push({ col: 'tb_settings', id: 'main', data: { ...data.settings, id: 'main', ownerEmail: state.settings.ownerEmail } });
                 }
+                const ownerEmail = (state.settings.ownerEmail || '').trim().toLowerCase();
+                for (const p of (data.products || [])) {
+                    const pid = p.id || `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                    ops.push({ col: 'tb_products', id: pid, data: { ...p, id: pid } });
+                }
+                for (const c of (data.customers || [])) {
+                    const cid = c.id || `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                    ops.push({ col: 'tb_customers', id: cid, data: { ...c, id: cid } });
+                }
+                for (const s of (data.sales || [])) {
+                    const sid = s.id || `v_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                    ops.push({ col: 'tb_sales', id: sid, data: { ...s, id: sid } });
+                }
+                for (const ex of (data.expenses || [])) {
+                    const eid = ex.id || `ex_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                    ops.push({ col: 'tb_expenses', id: eid, data: { ...ex, id: eid } });
+                }
+                for (const u of (data.users || [])) {
+                    const emailId = (u.email || u.id || '').trim().toLowerCase();
+                    if (emailId && emailId !== ownerEmail) {
+                        ops.push({ col: 'tb_users', id: emailId, data: { ...u, id: emailId, email: emailId, isPrimaryOwner: false } });
+                    }
+                }
+
+                for (let i = 0; i < ops.length; i += 400) {
+                    const chunk = ops.slice(i, i + 400);
+                    const batch = writeBatch(state.db);
+                    chunk.forEach(item => batch.set(doc(state.db, item.col, item.id), item.data));
+                    await runWrite(batch.commit());
+                }
+
+                state.allHistoryLoaded = false;
+                showToast('¡Datos restaurados con éxito!', 'success');
+            } catch (err) {
+                console.error('Error restaurando respaldo:', err);
+                showToast(`No se pudo completar la restauración (${err?.code || 'error'})`, 'error');
             }
-            showToast('¡Datos restaurados con éxito!', 'success');
         }
 
         async function restoreCloudBackup(id) {
             const b = state.backups.find(x => x.id === id);
             if (!b || !b.snapshotJson) return;
-            await restoreFromPayload(JSON.parse(b.snapshotJson));
+            try {
+                await restoreFromPayload(JSON.parse(b.snapshotJson));
+            } catch (err) {
+                console.error('Respaldo dañado:', err);
+                showToast('No se pudo leer este respaldo en la nube', 'error');
+            }
         }
 
         async function deleteCloudBackup(id) {
+            if (!hasPerm('manage_backups')) return;
             const ok = await showConfirm('Eliminar Respaldo', '¿Borrar esta copia de seguridad?');
-            if (ok) {
+            if (!ok) return;
+            try {
                 await dbDelete('tb_backups', id);
                 await loadBackupsOnDemand(true);
                 showToast('Respaldo eliminado', 'info');
+            } catch (err) {
+                console.error('Error eliminando respaldo:', err);
+                showToast(`No se pudo eliminar el respaldo (${err?.code || 'error'})`, 'error');
             }
         }
 
@@ -3991,22 +4306,30 @@
 
         async function saveStoreSettingsForm(e) {
             e.preventDefault();
-            await dbSave('tb_settings', {
-                ...state.settings,
-                id: 'main',
-                storeName: document.getElementById('set-store-name').value.trim(),
-                address: document.getElementById('set-store-address').value.trim(),
-                phone: document.getElementById('set-store-phone').value.trim(),
-                qrNote: document.getElementById('set-store-qr').value.trim()
-            });
-            showToast('Datos actualizados', 'success');
+            if (!hasPerm('manage_backups')) return;
+            const storeName = document.getElementById('set-store-name').value.trim();
+            if (!storeName) return showToast('El nombre de la tienda no puede estar vacío', 'warning');
+            try {
+                await dbSave('tb_settings', {
+                    ...state.settings,
+                    id: 'main',
+                    storeName,
+                    address: document.getElementById('set-store-address').value.trim(),
+                    phone: document.getElementById('set-store-phone').value.trim(),
+                    qrNote: document.getElementById('set-store-qr').value.trim()
+                });
+                showToast('Datos actualizados', 'success');
+            } catch (err) {
+                console.error('Error actualizando datos de tienda:', err);
+                showToast(`No se pudieron guardar los datos (${err?.code || 'error'})`, 'error');
+            }
         }
 
         // =========================================================================
         // 14. CARRITO Y UTILIDADES GENERALES
         // =========================================================================
         function getCartTotal() {
-            return state.cart.reduce((s, i) => s + i.price * i.qty, 0);
+            return Number(state.cart.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 0), 0).toFixed(2));
         }
 
         function addToCart(productId) {
@@ -4014,10 +4337,12 @@
             if (!p || (!p.noStockControl && p.stock <= 0)) return;
             const existing = state.cart.find(c => c.id === productId);
             if (existing) {
-                if (!p.noStockControl && existing.qty >= p.stock) return showToast(`Solo quedan ${p.stock} unidades`, 'warning');
-                existing.qty += 1;
+                const nextQty = Number((existing.qty + 1).toFixed(2));
+                if (!p.noStockControl && nextQty > p.stock) return showToast(`Solo quedan ${p.stock} ${p.unit || 'u.'}`, 'warning');
+                existing.qty = nextQty;
             } else {
-                state.cart.push({ id: p.id, name: p.name, price: p.price, cost: p.cost || 0, qty: 1 });
+                const initialQty = (!p.noStockControl && p.stock < 1) ? Number(p.stock) : 1;
+                state.cart.push({ id: p.id, name: p.name, price: p.price, cost: p.cost || 0, qty: initialQty });
             }
             updatePosGrid();
             updatePosCartPanels();
@@ -4028,7 +4353,7 @@
             if (idx === -1) return;
             const item = state.cart[idx];
             const prod = !item.isQuick ? state.products.find(p => p.id === itemId) : null;
-            const next = item.qty + delta;
+            const next = Number((item.qty + delta).toFixed(2));
 
             if (next <= 0) state.cart.splice(idx, 1);
             else if (prod && !prod.noStockControl && next > prod.stock) return showToast(`Stock máximo: ${prod.stock}`, 'warning');
@@ -4057,7 +4382,7 @@
             state.returnToCheckout = Boolean(document.getElementById('checkout-cart-list'));
 
             openModal(`
-                <form onsubmit="app.setCartQtyDirect(event, '${item.id}')" class="p-6 space-y-4">
+                <form onsubmit="app.setCartQtyDirect(event, '${escapeAttrJs(item.id)}')" class="p-6 space-y-4">
                     <div class="flex items-center justify-between">
                         <h3 class="text-lg font-extrabold text-slate-900">Cantidad Rápida</h3>
                         <button type="button" onclick="app.closeQtyModal()" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button>
@@ -4076,7 +4401,7 @@
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">O escribe la cantidad exacta:</label>
-                        <input type="number" step="1" min="1" ${maxStock !== null ? `max="${maxStock}"` : ''} id="cart-direct-qty" required autofocus value="${item.qty}"
+                        <input type="number" step="0.01" min="0.01" ${maxStock !== null ? `max="${maxStock}"` : ''} id="cart-direct-qty" required autofocus value="${item.qty}"
                             class="w-full px-4 py-3.5 rounded-xl border border-slate-300 text-xl font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none">
                     </div>
                     <button type="submit" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-md">
@@ -4098,7 +4423,7 @@
             const item = state.cart.find(c => c.id === itemId);
             if (!item) return closeQtyModal();
             const prod = !item.isQuick ? state.products.find(p => p.id === itemId) : null;
-            const qty = parseFloat(document.getElementById('cart-direct-qty').value);
+            const qty = Number((parseFloat(document.getElementById('cart-direct-qty').value) || 0).toFixed(2));
             if (isNaN(qty) || qty <= 0) return;
             if (prod && !prod.noStockControl && qty > prod.stock) {
                 return showToast(`Solo quedan ${prod.stock} unidades`, 'warning');
@@ -4168,6 +4493,7 @@
             const exp = new Date(dateStr + 'T00:00:00');
             const diffDays = Math.ceil((exp - today) / 86400000);
             if (diffDays < 0) return { type: 'expired', text: 'Vencido', badge: 'bg-red-100 text-red-700' };
+            if (diffDays === 0) return { type: 'soon', text: 'Vence hoy', badge: 'bg-amber-100 text-amber-800' };
             if (diffDays <= 7) return { type: 'soon', text: `Vence en ${diffDays}d`, badge: 'bg-amber-100 text-amber-800' };
             return null;
         }
@@ -4176,7 +4502,10 @@
             document.getElementById('modal-container').innerHTML = html;
             document.getElementById('modal-backdrop').classList.remove('hidden');
         }
-        function closeModal() { document.getElementById('modal-backdrop').classList.add('hidden'); }
+        function closeModal() {
+            state.editingSaleDraft = null;
+            document.getElementById('modal-backdrop').classList.add('hidden');
+        }
 
         function showConfirm(title, message) {
             return new Promise((resolve) => {
@@ -4208,8 +4537,9 @@
         }
         function getInitials(name) { return (name || 'U').split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase(); }
         function escapeHtml(str) { return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])); }
+        function escapeAttrJs(str) { return escapeHtml(String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")); }
 
-        document.getElementById('modal-backdrop').addEventListener('click', (e) => { if (e.target.id === 'modal-backdrop') closeModal(); });
+        document.getElementById('modal-backdrop').addEventListener('click', (e) => { if (e.target.id === 'modal-backdrop' && !state.isSavingSale && !state.isSavingEditSale) closeModal(); });
 
         window.app = {
             navigate, openAccountAction, signInWithRealGoogle, runInitialDatabaseCreation, cancelSetupSignOut, retryConnection,
